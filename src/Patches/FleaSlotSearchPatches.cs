@@ -1,14 +1,10 @@
-﻿using System.Collections.Generic;
-using System.Linq;
-using System.Reflection;
-using System.Threading.Tasks;
-using Comfort.Common;
-using Diz.Utils;
+﻿using System.Reflection;
 using EFT;
 using EFT.HandBook;
 using EFT.UI.Ragfair;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -30,16 +26,21 @@ public static class FleaSlotSearchPatches
         }
 
         [PatchPrefix]
-        public static void Prefix(RagFair __instance, RagfairSearch[] searches, ref string __state)
+        public static void Prefix(RagFair __instance, Il2CppReferenceArray<RagfairSearch> searches, ref string __state)
         {
             if (!Settings.EnableSlotSearch.Value)
             {
                 return;
             }
 
-            var search = searches.FirstOrDefault(s => s.Type == EFilterType.LinkedSearch && s.StringValue.Contains(":"));
-            if (search != null)
+            for (int i = 0; i < searches.Length; i++)
             {
+                RagfairSearch search = searches[i];
+                if (search.Type != EFilterType.LinkedSearch || !search.StringValue.Contains(':'))
+                {
+                    continue;
+                }
+
                 __state = search.StringValue.Split(':')[0];
                 HandbookNode node = __instance._handbook[__state];
                 if (node != null)
@@ -62,12 +63,14 @@ public static class FleaSlotSearchPatches
                     };
                     __instance._handbook.StructuredItems.AddVirtual(__state, dummyNode);
                 }
-                searches[searches.IndexOf(search)] = new(EFilterType.LinkedSearch, __state, search.Add);
+
+                searches[i] = new(EFilterType.LinkedSearch, __state, search.Add);
+                break;
             }
         }
 
         [PatchPostfix]
-        public static void Postfix(RagFair __instance, ref string __state)
+        public static void Postfix(RagFair __instance, string __state)
         {
             if (!Settings.EnableSlotSearch.Value)
             {
@@ -91,7 +94,7 @@ public static class FleaSlotSearchPatches
         }
     }
 
-    // I'm not even trying to make this pretty. Just copied from session implementation
+    // The normal route doesn't accept an id with a slot suffix, so send these searches to the server mod's version of it
     public class LinkedSlotSearchPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
@@ -100,29 +103,25 @@ public static class FleaSlotSearchPatches
         }
 
         [PatchPrefix]
-        public static bool Prefix(EftClientBackendSession __instance, ref Task<Result<OffersList>> __result, int page, int limit, int sortType, bool direction, int currency, int priceFrom, int priceTo, int quantityFrom, int quantityTo, int conditionFrom, int conditionTo, bool oneHourExpiration, bool removeBartering, int offerOwnerType, bool onlyFunctional, string handbookId, string linkedSearchId, string neededSearchId, Dictionary<string, int> buildItems, int buildCount, bool updateOfferCount)
+        public static void Prefix(EftClientBackendSession __instance, string linkedSearchId, ref string __state)
         {
-            if (string.IsNullOrEmpty(linkedSearchId) || !linkedSearchId.Contains(":"))
+            if (string.IsNullOrEmpty(linkedSearchId) || !linkedSearchId.Contains(':'))
             {
-                return true;
+                return;
             }
 
-            var completionSource = new TaskCompletionSource<Result<OffersList>>();
+            // The method appends /client/ragfair/find to this
+            __state = __instance._backendUrls.RagFair;
+            __instance._backendUrls.RagFair = __state + "/uifixes";
+        }
 
-            __instance.method_5(new SendRequest
+        [PatchFinalizer]
+        public static void Finalizer(EftClientBackendSession __instance, string __state)
+        {
+            if (__state != null)
             {
-                Url = __instance._backendUrls.RagFair + "/uifixes/ragfair/find",
-                ParseInBackground = true,
-                Params = new GetOffersRequestParams<int, int, int, int, int, int, int, int, int, int, int, bool, bool, int, bool, bool, string, string, string, Dictionary<string, int>, int, int, int>(page, limit, sortType, direction ? 1 : 0, currency, priceFrom, priceTo, quantityFrom, quantityTo, conditionFrom, conditionTo, oneHourExpiration, removeBartering, offerOwnerType, onlyFunctional, updateOfferCount, handbookId, linkedSearchId, neededSearchId, buildItems, buildCount, 18, 11),
-                Retries = new byte?(1)
-            }, delegate (Result<OffersList> result)
-            {
-                completionSource.SetFromRequestResult<Result<OffersList>>(result);
-            });
-
-            __result = completionSource.Task;
-
-            return false;
+                __instance._backendUrls.RagFair = __state;
+            }
         }
     }
 

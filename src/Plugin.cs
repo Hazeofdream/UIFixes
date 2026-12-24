@@ -1,132 +1,140 @@
 ﻿using System;
 using System.Linq;
 using BepInEx;
-using BepInEx.Bootstrap;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using Comfort.Common;
 using EFT;
+using SPTushonka.Reflection.Patching;
 using TMPro;
 using UnityEngine.EventSystems;
 
 namespace UIFixes;
 
 [BepInPlugin("com.tyfon.uifixes", PluginInfo.PLUGIN_NAME, PluginInfo.PLUGIN_VERSION)]
+[BepInDependency("com.sptushonka.core")] // Continues async methods on the main thread
 [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("xyz.pit.fireteam", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("com.lacyway.mc", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("com.bepis.bepinex.configurationmanager", BepInDependency.DependencyFlags.HardDependency)]
-public class Plugin : BaseUnityPlugin
+public class Plugin : BasePlugin
 {
     public static Plugin Instance;
 
-    public new ManualLogSource Logger => base.Logger;
+    public ManualLogSource Logger => Log;
 
-    public void Awake()
+    public override void Load()
     {
         Instance = this;
 
         Settings.Init(Config);
-
-        R.Init();
 
         if (FikaPresent())
         {
             Fika.Sync.Init();
         }
 
-        NetworkTransactionWatcher.Enable();
-        ConfirmDialogKeysPatches.Enable();
-        MailPatches.Enable();
-        FixTooltipPatches.Enable();
-        QuickAccessPanelPatches.Enable();
-        FocusFleaOfferNumberPatches.Enable();
-        HideoutSearchPatches.Enable();
-        HideoutLevelPatches.Enable();
-        InspectWindowResizePatches.Enable();
-        InspectWindowStatsPatches.Enable();
-        new RemoveDoorActionsPatch().Enable();
-        ScrollPatches.Enable();
-        StackFirItemsPatches.Enable();
-        SwapPatches.Enable();
-        SyncScrollPositionPatches.Enable();
-        new TransferConfirmPatch().Enable();
-        PlayerModelViewPatches.Enable();
-        WeaponPresetConfirmPatches.Enable();
-        WeaponZoomPatches.Enable();
-        WeaponPanPatches.Enable();
-        WeaponPreviewPatches.Enable();
-        new MoveTaskbarPatch().Enable();
-        FixFleaPatches.Enable();
-        FleaPrevSearchPatches.Enable();
-        KeepOfferWindowOpenPatches.Enable();
-        AddOfferClickablePricesPatches.Enable();
-        new AssortUnlocksPatch().Enable(); // TODO: Implement server side
-        new AutofillQuestItemsPatch().Enable();
-        ContextMenuPatches.Enable();
-        TradingAutoSwitchPatches.Enable();
-        AddOfferRememberAutoselectPatches.Enable();
-        KeepMessagesOpenPatches.Enable();
-        TradeQuantityPatches.Enable();
-        RememberRepairerPatches.Enable();
-        new GridWindowButtonsPatch().Enable();
-        MagPresetsPatches.Enable();
-        WindowPatches.Enable();
-        ContextMenuShortcutPatches.Enable();
-        OpenSortingTablePatches.Enable();
-        LoadAmmoInRaidPatches.Enable();
-        MultiSelectPatches.Enable();
-        LoadMultipleMagazinesPatches.Enable();
-        UnloadAmmoPatches.Enable();
-        FixTraderControllerPatches.Enable();
-        new PutToolsBackPatch().Enable();
-        RebindConsumablesPatches.Enable();
-        AimToggleHoldPatches.Enable();
-        ReorderGridsPatches.Enable();
-        GPCoinPatches.Enable();
-        FleaSlotSearchPatches.Enable();
-        FilterOutOfStockPatches.Enable();
-        SortPatches.Enable();
-        ReloadInPlacePatches.Enable();
-        BarterOfferPatches.Enable();
-        CursorPatches.Enable();
-        LimitDragPatches.Enable();
-        HideoutCameraPatches.Enable();
-        WeaponModdingPatches.Enable();
-        TagPatches.Enable();
-        TacticalBindsPatches.Enable();
-        new OperationQueuePatch().Enable();
-        SliderPatches.Enable();
-        DropdownPatches.Enable();
-        new FixPlayerInspectPatch().Enable();
-        QuestKeysPatches.Enable();
-        new ModifyUnsearchedContainerPatch().Enable();
-        RemoveAdsPatches.Enable();
-        BTRPaymentPatches.Enable();
-        TradingHighlightPatches.Enable();
-        TraderAvatarPatches.Enable();
-        FilterStockPresetsPatches.Enable();
-        WishlistPatches.Enable();
-        StashSearchPatches.Enable();
-        InternalMagPatches.Enable();
-        BarrelOnlyPatches.Enable();
-        RevolverPatches.Enable();
-        TextboxPatches.Enable();
-        VariableScopeFixPatches.Enable();
-        new TransferMergePatch().Enable();
-        GridHighlightPatches.Enable();
-        QueueInputPatches.Enable();
-        new CompassGogglesPatch().Enable();
-        new FixGridPrepareItemsPatch().Enable();
-        new FixTraderFiltersPatch().Enable();
-        QuickMovePreviewPatches.Enable();
-        new RotateKeybindPatch().Enable();
-        new HideInviteUIPatch().Enable();
-        ServicesPatches.Enable();
+        TryEnable(NetworkTransactionWatcher.Enable);
+        TryEnable(ConfirmDialogKeysPatches.Enable);
+        TryEnable(MailPatches.Enable);
+        TryEnable(FixTooltipPatches.Enable);
+        TryEnable(QuickAccessPanelPatches.Enable);
+        TryEnable(FocusFleaOfferNumberPatches.Enable);
+        TryEnable(HideoutSearchPatches.Enable);
+        TryEnable(HideoutLevelPatches.Enable);
+        TryEnable(InspectWindowResizePatches.Enable);
+        TryEnable(InspectWindowStatsPatches.Enable);
+        TryEnable(new RemoveDoorActionsPatch().Enable);
+        TryEnable(ScrollPatches.Enable);
+        TryEnable(StackFirItemsPatches.Enable);
+        TryEnable(SwapPatches.Enable);
+        TryEnable(SyncScrollPositionPatches.Enable);
+        TryEnable(new TransferConfirmPatch().Enable);
+        TryEnable(PlayerModelViewPatches.Enable);
+        TryEnable(WeaponPresetConfirmPatches.Enable);
+        TryEnable(WeaponZoomPatches.Enable);
+        TryEnable(WeaponPanPatches.Enable);
+        TryEnable(WeaponPreviewPatches.Enable);
+        TryEnable(new MoveTaskbarPatch().Enable);
+        TryEnable(FixFleaPatches.Enable);
+        TryEnable(FleaPrevSearchPatches.Enable);
+        TryEnable(KeepOfferWindowOpenPatches.Enable);
+        TryEnable(AddOfferClickablePricesPatches.Enable);
+        TryEnable(new AssortUnlocksPatch().Enable); // TODO: Implement server side
+        TryEnable(new AutofillQuestItemsPatch().Enable);
+        TryEnable(ContextMenuPatches.Enable);
+        TryEnable(TradingAutoSwitchPatches.Enable);
+        TryEnable(AddOfferRememberAutoselectPatches.Enable);
+        TryEnable(KeepMessagesOpenPatches.Enable);
+        TryEnable(TradeQuantityPatches.Enable);
+        TryEnable(RememberRepairerPatches.Enable);
+        TryEnable(new GridWindowButtonsPatch().Enable);
+        TryEnable(MagPresetsPatches.Enable);
+        TryEnable(WindowPatches.Enable);
+        TryEnable(ContextMenuShortcutPatches.Enable);
+        TryEnable(OpenSortingTablePatches.Enable);
+        TryEnable(LoadAmmoInRaidPatches.Enable);
+        TryEnable(MultiSelectPatches.Enable);
+        TryEnable(LoadMultipleMagazinesPatches.Enable);
+        TryEnable(UnloadAmmoPatches.Enable);
+        TryEnable(FixTraderControllerPatches.Enable);
+        TryEnable(new PutToolsBackPatch().Enable);
+        TryEnable(RebindConsumablesPatches.Enable);
+        TryEnable(AimToggleHoldPatches.Enable);
+        TryEnable(ReorderGridsPatches.Enable);
+        TryEnable(GPCoinPatches.Enable);
+        TryEnable(FleaSlotSearchPatches.Enable);
+        TryEnable(FilterOutOfStockPatches.Enable);
+        TryEnable(SortPatches.Enable);
+        TryEnable(ReloadInPlacePatches.Enable);
+        TryEnable(BarterOfferPatches.Enable);
+        TryEnable(CursorPatches.Enable);
+        TryEnable(LimitDragPatches.Enable);
+        TryEnable(HideoutCameraPatches.Enable);
+        TryEnable(WeaponModdingPatches.Enable);
+        TryEnable(TagPatches.Enable);
+        TryEnable(TacticalBindsPatches.Enable);
+        TryEnable(new OperationQueuePatch().Enable);
+        TryEnable(SliderPatches.Enable);
+        TryEnable(DropdownPatches.Enable);
+        TryEnable(new FixPlayerInspectPatch().Enable);
+        TryEnable(QuestKeysPatches.Enable);
+        TryEnable(new ModifyUnsearchedContainerPatch().Enable);
+        TryEnable(RemoveAdsPatches.Enable);
+        TryEnable(TraderAvatarPatches.Enable);
+        TryEnable(FilterStockPresetsPatches.Enable);
+        TryEnable(WishlistPatches.Enable);
+        TryEnable(StashSearchPatches.Enable);
+        TryEnable(InternalMagPatches.Enable);
+        TryEnable(TextboxPatches.Enable);
+        TryEnable(VariableScopeFixPatches.Enable);
+        TryEnable(new TransferMergePatch().Enable);
+        TryEnable(GridHighlightPatches.Enable);
+        TryEnable(QueueInputPatches.Enable);
+        TryEnable(new CompassGogglesPatch().Enable);
+        TryEnable(new FixGridPrepareItemsPatch().Enable);
+        TryEnable(new FixTraderFiltersPatch().Enable);
+        TryEnable(QuickMovePreviewPatches.Enable);
+        TryEnable(new RotateKeybindPatch().Enable);
+        TryEnable(new HideInviteUIPatch().Enable);
+        TryEnable(ServicesPatches.Enable);
+
+        ModulePatch.Summarise(PluginInfo.PLUGIN_NAME);
+
+        IL2CPPChainloader.Instance.Finished += CheckForOldInterop;
     }
 
-    public void Start()
+    // One broken feature shouldn't take the rest of the mod with it
+    private void TryEnable(Action enable)
     {
-        CheckForOldInterop();
+        try
+        {
+            enable();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex);
+        }
     }
 
     public static bool InRaid()
@@ -144,7 +152,7 @@ public class Plugin : BaseUnityPlugin
 
     private void CheckForOldInterop()
     {
-        var pluginsWithOldDependency = Chainloader.PluginInfos.Values.Where(p => p.Dependencies.Any(d => d.DependencyGUID == "Tyfon.UIFixes"));
+        var pluginsWithOldDependency = IL2CPPChainloader.Instance.Plugins.Values.Where(p => p.Dependencies.Any(d => d.DependencyGUID == "Tyfon.UIFixes"));
         if (pluginsWithOldDependency.Any())
         {
             var names = string.Join(",", [.. pluginsWithOldDependency.Select(p => p.Metadata.Name)]);
@@ -153,13 +161,13 @@ public class Plugin : BaseUnityPlugin
     }
 
     private static bool? IsFikaPresent;
-    private static readonly System.Version MinimumFikaVersion = new("1.1.3");
+    private static readonly SemanticVersioning.Version MinimumFikaVersion = new("3.0.0");
 
     public static bool FikaPresent()
     {
         if (!IsFikaPresent.HasValue)
         {
-            if (Chainloader.PluginInfos.TryGetValue("com.fika.core", out BepInEx.PluginInfo pluginInfo))
+            if (IL2CPPChainloader.Instance.Plugins.TryGetValue("com.fika.core", out BepInEx.PluginInfo pluginInfo))
             {
                 if (pluginInfo.Metadata.Version < MinimumFikaVersion)
                 {
@@ -183,7 +191,7 @@ public class Plugin : BaseUnityPlugin
     {
         if (!IsMergeConsumablesPresent.HasValue)
         {
-            IsMergeConsumablesPresent = Chainloader.PluginInfos.ContainsKey("com.lacyway.mc");
+            IsMergeConsumablesPresent = IL2CPPChainloader.Instance.Plugins.ContainsKey("com.lacyway.mc");
         }
 
         return IsMergeConsumablesPresent.Value;
@@ -195,7 +203,7 @@ public class Plugin : BaseUnityPlugin
     {
         if (!IsPITFireteamPresent.HasValue)
         {
-            IsPITFireteamPresent = Chainloader.PluginInfos.ContainsKey("xyz.pit.fireteam");
+            IsPITFireteamPresent = IL2CPPChainloader.Instance.Plugins.ContainsKey("xyz.pit.fireteam");
         }
 
         return IsPITFireteamPresent.Value;

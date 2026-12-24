@@ -1,69 +1,35 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using EFT.HandBook;
 using EFT.UI;
 using EFT.UI.Ragfair;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using TMPro;
-using UnityEngine;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine.UI;
 
 namespace UIFixes;
 
 public static class FixFleaPatches
 {
-    private static Task SearchFilterTask;
+    private static Il2CppSystem.Threading.Tasks.Task SearchFilterTask;
 
     public static void Enable()
     {
-        // These are anal AF
-        new DoNotToggleOnMouseOverPatch().Enable();
-        new ToggleOnOpenPatch().Enable();
+        // This is anal AF
         new DropdownHeightPatch().Enable();
 
         new OfferViewTweaksPatch().Enable();
 
         new SearchFilterPatch().Enable();
         new SearchPatch().Enable();
-        new SearchKeyPatch().Enable();
-        new SearchKeyHandbookPatch().Enable();
-    }
 
-    // The chevrons on categories change direction at the wrong times
-    public class DoNotToggleOnMouseOverPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(CategoryView), nameof(CategoryView.PointerEnterHandler));
-        }
-
-        [PatchPostfix]
-        public static void Postfix(Image ____toggleImage, Sprite ____closeSprite, bool ____categoryOpen)
-        {
-            if (!____categoryOpen)
-            {
-                ____toggleImage.sprite = ____closeSprite;
-            }
-        }
-    }
-
-    public class ToggleOnOpenPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(CategoryView), nameof(CategoryView.OpenCategory));
-        }
-
-        [PatchPostfix]
-        public static void Postfix(Image ____toggleImage, Sprite ____openSprite, bool ____categoryOpen)
-        {
-            if (____categoryOpen)
-            {
-                ____toggleImage.sprite = ____openSprite;
-            }
-        }
+        // The other two don't call the first one's Awake()
+        new SearchKeyPatch(typeof(BrowseCategoriesPanel)).Enable();
+        new SearchKeyPatch(typeof(RagfairCategoriesPanel)).Enable();
+        new SearchKeyPatch(typeof(HandbookCategoriesPanel)).Enable();
     }
 
     public class OfferViewTweaksPatch : ModulePatch
@@ -74,7 +40,7 @@ public static class FixFleaPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(OfferView __instance, GameObject ____expirationTimePanel)
+        public static void Postfix(OfferView __instance)
         {
             // Intercept clicks on the actions area
             var blocker = __instance.transform.Find("Actions").gameObject.GetOrAddComponent<Button>();
@@ -82,11 +48,13 @@ public static class FixFleaPatches
 
             // But enable clicks specifically on the minimize button
             var minimizeButton = __instance.transform.Find("Actions/MinimizeButton").gameObject.GetOrAddComponent<Button>();
-            minimizeButton.onClick.AddListener(() => __instance.OnPointerClick(null));
+            minimizeButton.onClick.AddListener(new Action(() => __instance.OnPointerClick(null)));
 
             // Stop expiration clock from dancing around
-            var timeLeft = ____expirationTimePanel.transform.Find("TimeLeft").GetComponent<HorizontalLayoutGroup>();
+            var timeLeft = __instance._expirationTimePanel.transform.Find("TimeLeft").GetComponent<HorizontalLayoutGroup>();
             timeLeft.childControlWidth = false;
+
+            __instance.OnDestroyed(() => __instance = null);
         }
     }
 
@@ -98,7 +66,7 @@ public static class FixFleaPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(Task __result)
+        public static void Postfix(Il2CppSystem.Threading.Tasks.Task __result)
         {
             SearchFilterTask = __result;
         }
@@ -119,14 +87,14 @@ public static class FixFleaPatches
                 return true;
             }
 
-            if (arg.StartsWith("#") || __instance.Ragfair == null || __instance.ViewListType != EViewListType.AllOffers)
+            if (arg.StartsWith('#') || __instance.Ragfair == null || __instance.ViewListType != EViewListType.AllOffers)
             {
                 return true;
             }
 
             if (SearchFilterTask != null && !SearchFilterTask.IsCompleted)
             {
-                SearchFilterTask.ContinueWith(t => DoSearch(__instance), TaskScheduler.FromCurrentSynchronizationContext());
+                DoSearchAfter(SearchFilterTask, __instance);
                 return true;
             }
 
@@ -137,6 +105,13 @@ public static class FixFleaPatches
 
             DoSearch(__instance);
             return false;
+        }
+
+        private static async void DoSearchAfter(Il2CppSystem.Threading.Tasks.Task filterTask, RagfairCategoriesPanel panel)
+        {
+            // WhenAny, because it doesn't throw if the task failed
+            await Task.WhenAny(filterTask.AsManaged());
+            DoSearch(panel);
         }
 
         private static void DoSearch(RagfairCategoriesPanel panel)
@@ -155,33 +130,17 @@ public static class FixFleaPatches
         }
     }
 
-    public class SearchKeyPatch : ModulePatch
+    public class SearchKeyPatch(Type type) : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(BrowseCategoriesPanel), nameof(BrowseCategoriesPanel.Awake));
+            return AccessTools.DeclaredMethod(type, "Awake");
         }
 
         [PatchPostfix]
         public static void Postfix(BrowseCategoriesPanel __instance)
         {
             __instance.SearchInputField.GetOrAddComponent<SearchKeyListener>();
-        }
-    }
-
-    // Have to target HandbookCategoriesPanel specifically because even though it inherits from BrowseCategoriesPanel,
-    // BSG couldn't be bothered to call base.Awake()
-    public class SearchKeyHandbookPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(HandbookCategoriesPanel), nameof(HandbookCategoriesPanel.Awake));
-        }
-
-        [PatchPostfix]
-        public static void Postfix(TMP_InputField ___SearchInputField)
-        {
-            ___SearchInputField.GetOrAddComponent<SearchKeyListener>();
         }
     }
 
@@ -193,11 +152,11 @@ public static class FixFleaPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(ref float ____maxVisibleHeight)
+        public static void Postfix(DropDownBox __instance)
         {
-            if (____maxVisibleHeight == 120f)
+            if (__instance._maxVisibleHeight == 120f)
             {
-                ____maxVisibleHeight = 150f;
+                __instance._maxVisibleHeight = 150f;
             }
         }
     }

@@ -7,7 +7,8 @@ using EFT.Hideout;
 using EFT.InputSystem;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine.UI;
 
 namespace UIFixes;
@@ -19,6 +20,12 @@ public static class HideoutSearchPatches
     private static float LastAbsoluteDownScrollPosition = -1f;
 
     private static void ClearLastScrollPosition() => LastAbsoluteDownScrollPosition = -1f;
+
+    // The same comparison the game uses to filter the list
+    private static bool MatchesSearch(ProductionScheme scheme, string search)
+    {
+        return scheme.endProduct.LocalizedName().IndexOf(search, StringComparison.InvariantCultureIgnoreCase) >= 0;
+    }
 
     public static void Enable()
     {
@@ -37,14 +44,15 @@ public static class HideoutSearchPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ProductionPanel.CG_Class1944), nameof(ProductionPanel.CG_Class1944.method_2));
+            // The lambda in ShowProduceView that shows each view
+            return AccessTools.Method(typeof(ProductionPanel.__c__DisplayClass17_0), nameof(ProductionPanel.__c__DisplayClass17_0._ShowProduceView_b__2));
         }
 
         [PatchPostfix]
-        public static void Postfix(ProductionPanel.CG_Class1944 __instance, ProductionScheme scheme, ProduceView view)
+        public static void Postfix(ProductionPanel.__c__DisplayClass17_0 __instance, ProductionScheme scheme, ProduceView view)
         {
-            ValidationInputField searchField = __instance.productionPanel_0._searchInputField;
-            if (searchField.text.Length > 0 && scheme.endProduct.LocalizedName().IndexOf(searchField.text, StringComparison.InvariantCultureIgnoreCase) < 0)
+            ValidationInputField searchField = __instance.__4__this._searchInputField;
+            if (searchField.text.Length > 0 && !MatchesSearch(scheme, searchField.text))
             {
                 view.GameObject.SetActive(false);
             }
@@ -81,19 +89,23 @@ public static class HideoutSearchPatches
         }
 
         [PatchPrefix]
-        public static void Prefix(ProductionPanel __instance, ValidationInputField ____searchInputField)
+        public static void Prefix(ProductionPanel __instance)
         {
             if (LastSearches.TryGetValue(__instance.AreaData.ToString(), out string lastSearch))
             {
-                ____searchInputField.text = lastSearch;
+                __instance._searchInputField.text = lastSearch;
             }
 
             ScrollPatches.KeyScrollListener listener = __instance.GetComponentInParent<ScrollPatches.KeyScrollListener>();
-            listener?.OnKeyScroll.AddListener(ClearLastScrollPosition);
+            if (listener != null)
+            {
+                // There's only one handler, so this doesn't pile up when several panels share a listener
+                listener.OnKeyScroll = ClearLastScrollPosition;
+            }
         }
 
         [PatchPostfix]
-        public static void Postfix(ProductionPanel __instance, ValidationInputField ____searchInputField)
+        public static void Postfix(ProductionPanel __instance)
         {
             // Force it to render immediately, at full height, even if the search filtering would reduce the number of children
             if (__instance.GetSortedSchemes(true).Count() > 2)
@@ -104,10 +116,10 @@ public static class HideoutSearchPatches
                 areaScreenSubstrate.ViewListCreated();
             }
 
-            ____searchInputField.GetOrAddComponent<SearchKeyListener>();
+            __instance._searchInputField.GetOrAddComponent<SearchKeyListener>();
 
-            ____searchInputField.ActivateInputField();
-            ____searchInputField.Select();
+            __instance._searchInputField.ActivateInputField();
+            __instance._searchInputField.Select();
         }
     }
 
@@ -119,17 +131,17 @@ public static class HideoutSearchPatches
             return AccessTools.Method(typeof(ProductionPanel), nameof(ProductionPanel.GetSortedSchemes));
         }
 
-        // Copied directly from GetSortedSchemes
-        [PatchPrefix]
-        public static bool Prefix(ProductionPanel __instance, ref IEnumerable<ProductionScheme> __result, BaseHideoutScheme[] ____schemes)
+        [PatchPostfix]
+        public static void Postfix(ProductionPanel __instance, ref Il2CppSystem.Collections.Generic.IEnumerable<ProductionScheme> __result)
         {
-            __result = ____schemes.OfType<ProductionScheme>().Where(scheme => !scheme.locked)
-                .OrderBy(scheme => scheme.endProduct.LocalizedName().Contains(__instance._searchInputField.text) ? 0 : 1) // search-matching items first
-                .ThenBy(__instance.CG_GetSortedSchemes)
-                .ThenBy(scheme => scheme.FavoriteIndex)
-                .ThenBy(scheme => scheme.Level);
+            string search = __instance._searchInputField.text;
+            if (string.IsNullOrEmpty(search))
+            {
+                return;
+            }
 
-            return false;
+            // OrderBy keeps the game's order within the matching and the other items
+            __result = __result.OrderBy(scheme => MatchesSearch(scheme, search) ? 0 : 1).ToIl2CppList();
         }
     }
 
@@ -177,7 +189,11 @@ public static class HideoutSearchPatches
                     LastAbsoluteDownScrollPosition = (1f - scrollRect.verticalNormalizedPosition) * (scrollRect.content.rect.height - scrollRect.viewport.rect.height);
                 }
 
-                scrollRect.GetComponent<ScrollPatches.KeyScrollListener>()?.OnKeyScroll.RemoveListener(ClearLastScrollPosition);
+                var listener = scrollRect.GetComponent<ScrollPatches.KeyScrollListener>();
+                if (listener != null)
+                {
+                    listener.OnKeyScroll = null;
+                }
             }
 
             // Reset the default behavior

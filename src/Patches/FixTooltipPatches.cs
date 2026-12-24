@@ -1,10 +1,12 @@
-﻿using System.Reflection;
+﻿using System;
+using System.Reflection;
 using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace UIFixes;
 
@@ -12,25 +14,8 @@ public static class FixTooltipPatches
 {
     public static void Enable()
     {
-        new QuestTooltipPatch().Enable();
         new ArmorTooltipPatch().Enable();
         new SoftArmorTooltipPatch().Enable();
-    }
-
-    // Show parent tooltip when mouse leaves quest checkmark
-    public class QuestTooltipPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(QuestItemViewPanel), nameof(QuestItemViewPanel.CG_Awake1)); // OnHoverEnd
-        }
-
-        [PatchPostfix]
-        public static void Postfix(QuestItemViewPanel __instance)
-        {
-            GridItemView parent = __instance.GetComponentInParent<GridItemView>();
-            parent?.ShowTooltip();
-        }
     }
 
     // Correct hover behavior of armor tooltip to be just the armor icon, not the whole bottom of the item
@@ -50,12 +35,12 @@ public static class FixTooltipPatches
             if (trigger == null)
             {
                 trigger = __instance.ItemValue.gameObject.AddComponent<HoverTrigger>();
-                trigger.OnHoverStart += eventData => __instance.ValueProxyPointerEnterHandler();
-                trigger.OnHoverEnd += eventData =>
+                trigger.OnHoverStart += new Action<PointerEventData>(eventData => __instance.ValueProxyPointerEnterHandler());
+                trigger.OnHoverEnd += new Action<PointerEventData>(eventData =>
                 {
                     __instance.ValueProxyPointerExitHandler();
                     __instance.ShowTooltip();
-                };
+                });
 
                 // Need a child component for some reason, copying how the quest item tooltip does it
                 Transform hover = __instance.QuestsItemViewPanel?.transform.Find("Hover");
@@ -78,7 +63,7 @@ public static class FixTooltipPatches
         }
 
         [PatchPrefix]
-        public static bool Prefix(GridItemView __instance, ItemUiContext ___ItemUiContext)
+        public static bool Prefix(GridItemView __instance)
         {
             var modSlotView = __instance.GetComponentInParent<ModSlotView>();
             if (modSlotView == null)
@@ -88,7 +73,7 @@ public static class FixTooltipPatches
 
             if (modSlotView.TryGetArmorSlot(out ArmorSlot armorSlot, out ArmorPlate armor))
             {
-                ___ItemUiContext.Tooltip.Show(ArmorPlatesFormatter.FormatArmorPlateTooltip(armor, armorSlot, modSlotView.R().TooltipData.Error), null, 0.6f, null);
+                __instance.ItemUiContext.Tooltip.Show(ArmorPlatesFormatter.FormatArmorPlateTooltip(armor, armorSlot, modSlotView._tooltipData.Error), null, 0.6f, null);
                 return false;
             }
 

@@ -5,12 +5,62 @@ using UnityEngine;
 
 namespace UIFixes;
 
-public class TaskSerializerBase : MonoBehaviour
+// The game has a class of this name
+using TaskCompletionSource = System.Threading.Tasks.TaskCompletionSource;
+
+// Gives a TaskSerializer its place in the game's update loop. IL2CPP can't take a generic component, so the
+// component is only this, and the serializer itself is an ordinary class.
+public class TaskSerializerDriver(IntPtr pointer) : MonoBehaviour(pointer)
 {
-    protected static int GlobalDepth = 0;
+    internal TaskSerializerBase Serializer;
+
+    public void LateUpdate()
+    {
+        Serializer?.LateUpdate();
+    }
+
+    public void OnDisable()
+    {
+        Serializer?.Cancel();
+    }
+
+    public void OnDestroy() => this.LetGo();
 }
 
-public class TaskSerializer<T, TaskT> : TaskSerializerBase
+public abstract class TaskSerializerBase
+{
+    protected static int GlobalDepth = 0;
+
+    private readonly TaskSerializerDriver _driver;
+
+    // Stays with the game object: when that is disabled or destroyed, the serializer is canceled
+    protected TaskSerializerBase(GameObject gameObject)
+    {
+        _driver = gameObject.AddComponent<TaskSerializerDriver>();
+        _driver.Serializer = this;
+    }
+
+    // False once it has completed or was canceled
+    public bool Active { get; private set; } = true;
+
+    public abstract void Cancel();
+
+    internal abstract void LateUpdate();
+
+    protected void Finish()
+    {
+        Active = false;
+        _driver.Serializer = null;
+
+        // The game object may already be on its way out
+        if (_driver != null)
+        {
+            UnityEngine.Object.Destroy(_driver);
+        }
+    }
+}
+
+public class TaskSerializer<T, TaskT>(GameObject gameObject) : TaskSerializerBase(gameObject)
 {
     private int _depth;
     private Func<T, Task<TaskT>> _func;
@@ -36,23 +86,18 @@ public class TaskSerializer<T, TaskT> : TaskSerializerBase
         return _totalTask.Task;
     }
 
-    public void Cancel()
+    public override void Cancel()
     {
-        if (!_totalTask.Task.IsCompleted)
+        if (_totalTask != null && !_totalTask.Task.IsCompleted)
         {
             _totalTask.TrySetCanceled();
             Complete();
         }
     }
 
-    public void OnDisable()
+    internal override void LateUpdate()
     {
-        Cancel();
-    }
-
-    public void LateUpdate()
-    {
-        if (_totalTask.Task.IsCompleted)
+        if (_totalTask == null || _totalTask.Task.IsCompleted)
         {
             return;
         }
@@ -76,9 +121,20 @@ public class TaskSerializer<T, TaskT> : TaskSerializerBase
                 return;
             }
 
-            if (_canContinue != null && !_canContinue(_enumerator.Current, _currentTask.Result))
+            if (_canContinue != null)
             {
-                return;
+                if (_currentTask.IsFaulted)
+                {
+                    // There is no result to decide with
+                    Plugin.Instance.Logger.LogError(_currentTask.Exception);
+                    Complete();
+                    return;
+                }
+
+                if (!_canContinue(_enumerator.Current, _currentTask.Result))
+                {
+                    return;
+                }
             }
         }
 
@@ -94,14 +150,14 @@ public class TaskSerializer<T, TaskT> : TaskSerializerBase
 
     private void Complete()
     {
-        _totalTask.TryComplete();
         --GlobalDepth;
         _func = null;
-        Destroy(this);
+        Finish();
+        _totalTask.TrySetResult();
     }
 }
 
-public class TaskSerializer<T> : TaskSerializer<T, bool>
+public class TaskSerializer<T>(GameObject gameObject) : TaskSerializer<T, bool>(gameObject)
 {
     public Task Initialize(IEnumerable<T> items, Action<T> action, Func<T, bool> canContinue = null)
     {
@@ -131,5 +187,4 @@ public class TaskSerializer<T> : TaskSerializer<T, bool>
 
         return base.Initialize(items, Wrapper, canContinue != null ? (x, _) => canContinue(x) : null);
     }
-
 }

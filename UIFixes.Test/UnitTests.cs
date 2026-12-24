@@ -29,7 +29,7 @@ public class UnitTests
 
         foreach (var testCase in testCases)
         {
-            string result = InspectWindowStatsPatches.RemoveTrailingZeros(testCase.Key);
+            string result = StatText.RemoveTrailingZeros(testCase.Key);
             Assert.AreEqual(testCase.Value, result);
         }
     }

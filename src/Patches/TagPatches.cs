@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using EFT;
@@ -8,11 +7,13 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using SPT.Reflection.Utils;
-using TMPro;
+using Il2CppInterop.Runtime;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
-using UnityEngine.UI;
+using UnityEngine.Events;
 
 namespace UIFixes;
 
@@ -40,7 +41,14 @@ public static class TagPatches
         [PatchPostfix]
         public static void Postfix(EditTagWindow __instance)
         {
-            __instance._tagInput.onSubmit.AddListener(value => __instance.Save());
+            UnityAction<string> save = new Action<string>(_ => __instance?.Save());
+            __instance._tagInput.onSubmit.AddListener(save);
+            __instance.UI.OnDispose(() =>
+            {
+                __instance._tagInput.onSubmit.RemoveListener(save);
+                __instance = null;
+            });
+
             __instance._tagInput.ActivateInputField();
             __instance._tagInput.Select();
         }
@@ -51,18 +59,37 @@ public static class TagPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GridItemView), nameof(GridItemView.ResizeTag));
+            // ResizeTag() is inlined in here
+            return AccessTools.Method(typeof(GridItemView), nameof(GridItemView.UpdateTag));
         }
 
         [PatchPostfix]
-        public static async void Postfix(GridItemView __instance, Task __result)
+        public static async void Postfix(GridItemView __instance)
         {
-            await __result;
+            if (!HasTag(__instance))
+            {
+                return;
+            }
+
+            // ResizeTag() finishes on the next frame
+            await Task.Yield();
+            await Task.Yield();
+
+            if (!HasTag(__instance))
+            {
+                return;
+            }
 
             // Rerun logic with preferred priority. Running again rather than prefix overwrite because this also fixes the existing race condition
             __instance.TagName.gameObject.SetActive(false);
             __instance.Caption.gameObject.SetActive(true);
             await Task.Yield();
+
+            if (!HasTag(__instance))
+            {
+                return;
+            }
+
             RectTransform tagTransform = __instance._tagColor.rectTransform;
             float tagSpace = __instance.RectTransform.rect.width - __instance.Caption.renderedWidth - 2f;
             if (tagSpace < 40f)
@@ -90,6 +117,11 @@ public static class TagPatches
                 __instance._tagColor.transform.SetSiblingIndex(__instance.MainImage.transform.GetSiblingIndex() + 1);
             }
         }
+
+        private static bool HasTag(GridItemView itemView)
+        {
+            return itemView != null && itemView._tagColor != null && itemView.TagName != null && itemView._tagColor.gameObject.activeSelf;
+        }
     }
 
     public class TagAdditionalTypePatch : ModulePatch
@@ -100,35 +132,28 @@ public static class TagPatches
         }
 
         [PatchPostfix]
-        public static IEnumerable<EItemInfoButton> Postfix(IEnumerable<EItemInfoButton> values, Item __instance)
+        public static void Postfix(Item __instance, ref Il2CppSystem.Collections.Generic.IEnumerable<EItemInfoButton> __result)
         {
-            foreach (var value in values)
-            {
-                yield return value;
-            }
-
             if (!IsTaggingEnabled(__instance))
             {
-                yield break;
+                return;
             }
 
             // Ensure this item has a tag component
             TagComponent tag = __instance.GetItemComponent<TagComponent>();
             if (tag == null)
             {
-                yield break;
+                return;
             }
 
-            yield return EItemInfoButton.Tag;
-
+            List<EItemInfoButton> buttons = [.. __result, EItemInfoButton.Tag];
             if (!string.IsNullOrEmpty(tag.Name))
             {
-                yield return EItemInfoButton.ResetTag;
+                buttons.Add(EItemInfoButton.ResetTag);
             }
 
-            yield break;
+            __result = buttons.ToIl2CppList();
         }
-
     }
 
     // Adds a TagComponent to types when they are constructed completely new
@@ -140,7 +165,7 @@ public static class TagPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(Item __result, object itemDiff)
+        public static void Postfix(Item __result, UnparsedData itemDiff)
         {
             // If itemDiff is null, there's no deserialization, so just create the component
             if (itemDiff == null && IsTaggingEnabled(__result))
@@ -167,10 +192,10 @@ public static class TagPatches
                 TagComponent tagComponent = new(item);
                 item.Components.Add(tagComponent);
 
-                var propDictionary = properties.JToken.ToObject<Dictionary<string, UnparsedData>>();
-                if (propDictionary.TryGetValue("Tag", out UnparsedData tagProperty))
+                JToken tagProperty = properties.JToken["Tag"];
+                if (tagProperty != null)
                 {
-                    tagProperty.ParseJsonTo(tagComponent.GetType(), tagComponent);
+                    new UnparsedData { JToken = tagProperty }.ParseJsonTo(Il2CppType.Of<TagComponent>(), tagComponent, (JsonConverter[])null);
                 }
             }
         }
@@ -187,7 +212,7 @@ public static class TagPatches
         }
 
         [PatchPrefix]
-        public static bool Prefix(IItemComponent component, ref object __result)
+        public static bool Prefix(IItemComponent component, ref ItemComponentDescriptor __result)
         {
             if (component is TagComponent tagComponent)
             {
@@ -202,7 +227,7 @@ public static class TagPatches
         }
     }
 
-    private static bool IsTaggingEnabled<T>(T instance)
+    private static bool IsTaggingEnabled(Item instance)
     {
         return instance switch
         {

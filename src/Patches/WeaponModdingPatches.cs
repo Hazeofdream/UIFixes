@@ -2,18 +2,22 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading.Tasks;
 using Comfort.Common;
 using Diz.LanguageExtensions;
 using EFT;
-using EFT.Hideout;
 using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using UnityEngine;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
+using Grid = EFT.InventoryLogic.Grid;
 
 namespace UIFixes;
+
+// The game has a class of this name
+using TaskCompletionSource = System.Threading.Tasks.TaskCompletionSource;
 
 public static class WeaponModdingPatches
 {
@@ -24,9 +28,12 @@ public static class WeaponModdingPatches
         new LastResizePatch().Enable();
         new MoveBeforeResizePatch().Enable();
         new MoveBeforeUnfoldPatch().Enable();
+        new FoldItemPatch().Enable();
+        new FoldInteractivePatch().Enable();
         new MoveOperationRollbackPatch().Enable();
         new SwapOperationRollbackPatch().Enable();
         new MoveBeforeNetworkTransactionPatch().Enable();
+        new MoveBeforeGridTransactionPatch().Enable();
 
         new SwapModsPatch().Enable();
 
@@ -41,19 +48,14 @@ public static class WeaponModdingPatches
         new ModRaidModdablePatch().Enable();
         new EmptyVitalPartsPatch().Enable();
 
-        new InAssemblePatch().Enable();
-        new LongerFullIdPatch().Enable();
-        new CheckIfAlreadyBuiltPatch().Enable();
-
         new DisassembleAllPatch().Enable();
 
-        new FindItemBodyPatch().Enable();
         new AssembleTooltipPatch().Enable();
     }
 
     public class ResizeData
     {
-        public MongoID ItemId;
+        public string ItemId;
         public IntVec2 OldSize;
         public IntVec2 NewSize;
     }
@@ -64,7 +66,7 @@ public static class WeaponModdingPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(Grid), nameof(Grid.Resize));
+            return AccessTools.DeclaredMethod(typeof(Grid), nameof(Grid.Resize));
         }
 
         [PatchPostfix]
@@ -94,7 +96,7 @@ public static class WeaponModdingPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.Move));
+            return AccessTools.DeclaredMethod(typeof(ItemManipulator), nameof(ItemManipulator.Move));
         }
 
         [PatchPostfix]
@@ -129,7 +131,10 @@ public static class WeaponModdingPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.Fold));
+            // FoldItemPatch and FoldInteractivePatch cover the copies that matter
+#pragma warning disable SPT0002
+            return AccessTools.DeclaredMethod(typeof(ItemManipulator), nameof(ItemManipulator.Fold));
+#pragma warning restore SPT0002
         }
 
         [PatchPostfix]
@@ -153,6 +158,63 @@ public static class WeaponModdingPatches
             finally
             {
                 InPatch = false;
+            }
+        }
+    }
+
+    // ItemUiContext.FoldItem has its own copy of ItemManipulator.Fold compiled in, which the patch above doesn't see.
+    // Go through the real one if it takes an extra move
+    public class FoldItemPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.DeclaredMethod(typeof(ItemUiContext), nameof(ItemUiContext.FoldItem));
+        }
+
+        [PatchPrefix]
+        public static bool Prefix(ItemUiContext __instance, Item item)
+        {
+            if (__instance.ContextType is EItemUiContextType.InsuranceScreen or EItemUiContextType.RagfairScreen ||
+                !ItemManipulator.CanFold(item, out FoldableComponent foldable))
+            {
+                return true;
+            }
+
+            var operation = ItemManipulator.Fold(foldable, !foldable.Folded, true);
+            if (operation.Failed || operation.Value.GetExtraMoveOperation() == null)
+            {
+                return true;
+            }
+
+            Singleton<GUISounds>.Instance.PlayUISound(EUISoundType.MenuStock);
+            __instance._itemController.TryRunNetworkTransaction(operation, null);
+            return false;
+        }
+    }
+
+    // Same for the check whether the context menu entry is enabled
+    public class FoldInteractivePatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.DeclaredMethod(typeof(ItemContextInteractionsSwitcher), nameof(ItemContextInteractionsSwitcher.IsInteractive));
+        }
+
+        [PatchPostfix]
+        public static void Postfix(ItemContextInteractionsSwitcher __instance, EItemInfoButton button, ref IResult __result)
+        {
+            if (button is not EItemInfoButton.Fold and not EItemInfoButton.Unfold ||
+                __result.Succeed ||
+                __result.Error != "Can't fold stock now" ||
+                !ItemManipulator.CanFold(__instance._item, out FoldableComponent foldable))
+            {
+                return;
+            }
+
+            var operation = ItemManipulator.Fold(foldable, !foldable.Folded, true);
+            if (operation.Succeeded && operation.Value.CanExecute(__instance._itemController))
+            {
+                __result = SuccessfulResult.New;
             }
         }
     }
@@ -232,7 +294,7 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(MoveResult), nameof(MoveResult.RollBack));
+            return AccessTools.DeclaredMethod(typeof(MoveResult), nameof(MoveResult.RollBack));
         }
 
         [PatchPostfix]
@@ -247,7 +309,7 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(SwapResult), nameof(SwapResult.RollBack));
+            return AccessTools.DeclaredMethod(typeof(SwapResult), nameof(SwapResult.RollBack));
         }
 
         [PatchPostfix]
@@ -264,13 +326,16 @@ public static class WeaponModdingPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemController), nameof(ItemController.RunNetworkTransaction));
+            // MoveBeforeGridTransactionPatch covers the copy in GridView
+#pragma warning disable SPT0002
+            return AccessTools.DeclaredMethod(typeof(ItemController), nameof(ItemController.RunNetworkTransaction));
+#pragma warning restore SPT0002
         }
 
         [PatchPrefix]
         public static bool Prefix(ItemController __instance, IOperationResult operationResult, Callback callback)
         {
-            if (InPatch)
+            if (InPatch || operationResult == null)
             {
                 return true;
             }
@@ -281,42 +346,81 @@ public static class WeaponModdingPatches
                 return true;
             }
 
-            InPatch = true;
+            RunBoth(__instance, extraOperation, operationResult, callback).HandleExceptions();
+            return false;
+        }
 
-            __instance.RunNetworkTransaction(extraOperation, extraResult =>
+        private static async Task RunBoth(ItemController itemController, MoveResult extraOperation, IOperationResult operationResult, Callback callback)
+        {
+            IResult result = await Run(itemController, extraOperation);
+            if (result.Failed)
             {
-                if (extraResult.Failed)
-                {
-                    InPatch = false;
-                    callback?.Invoke(extraResult);
+                callback?.Invoke(result);
+                return;
+            }
 
-                    return;
-                }
+            TaskCompletionSource nextFrame = new();
+            ItemUiContext.Instance.WaitOneFrame(Il2CppHelper.Once(nextFrame.SetResult));
+            await nextFrame.Task;
 
-                ItemUiContext.Instance.WaitOneFrame(() => __instance.RunNetworkTransaction(operationResult, result =>
-                {
-                    InPatch = false;
-                    callback?.Invoke(result);
+            result = await Run(itemController, operationResult);
+            callback?.Invoke(result);
 
-                    // No real elegant way to do this, but if one of these screens is active, refresh the weapon
-                    // This is necessary because those screens make changes and don't wait for network results, 
-                    // and with this compound operation that's needed
-                    var moddingScreen = Singleton<CommonUI>.Instance.WeaponModdingScreen;
-                    if (moddingScreen != null && moddingScreen.isActiveAndEnabled)
-                    {
-                        moddingScreen.WeaponUpdate();
-                        return;
-                    }
+            // No real elegant way to do this, but if one of these screens is active, refresh the weapon
+            // This is necessary because those screens make changes and don't wait for network results, 
+            // and with this compound operation that's needed
+            var moddingScreen = Singleton<CommonUI>.Instance.WeaponModdingScreen;
+            if (moddingScreen != null && moddingScreen.isActiveAndEnabled)
+            {
+                moddingScreen.WeaponUpdate();
+                return;
+            }
 
-                    var editBuildScreen = Singleton<CommonUI>.Instance.EditBuildScreen;
-                    if (editBuildScreen != null && editBuildScreen.isActiveAndEnabled)
-                    {
-                        moddingScreen.WeaponUpdate();
-                        return;
-                    }
-                }));
-            });
+            var editBuildScreen = Singleton<CommonUI>.Instance.EditBuildScreen;
+            if (editBuildScreen != null && editBuildScreen.isActiveAndEnabled)
+            {
+                editBuildScreen.WeaponUpdate();
+            }
+        }
 
+        private static Task<IResult> Run(ItemController itemController, IOperationResult operationResult)
+        {
+            TaskCompletionSource<IResult> source = new();
+
+            try
+            {
+                InPatch = true;
+                itemController.RunNetworkTransaction(operationResult, new Action<IResult>(source.SetResult));
+            }
+            finally
+            {
+                InPatch = false;
+            }
+
+            return source.Task;
+        }
+    }
+
+    // Dropping an item on a grid has its own copy of ItemController.RunNetworkTransaction compiled in, which the patch above
+    // doesn't see. Go through the real one if there's an extra move
+    public class MoveBeforeGridTransactionPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod()
+        {
+            return Il2CppMethods.ByNativeName(typeof(GridView), "<AcceptOnce>g__RunNetworkTransaction|63_0");
+        }
+
+        [PatchPrefix]
+        public static bool Prefix(GridView __instance, IOperationResult operationResult, ref Il2CppSystem.Threading.Tasks.Task __result)
+        {
+            if (operationResult?.GetExtraMoveOperation() == null)
+            {
+                return true;
+            }
+
+            TaskCompletionSource source = new();
+            __instance._itemController.RunNetworkTransaction(operationResult, new Action<IResult>(_ => source.SetResult()));
+            __result = source.Task.ToIl2Cpp();
             return false;
         }
     }
@@ -357,7 +461,7 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemContextInteractionsSwitcher), nameof(ItemContextInteractionsSwitcher.IsInteractive));
+            return AccessTools.DeclaredMethod(typeof(ItemContextInteractionsSwitcher), nameof(ItemContextInteractionsSwitcher.IsInteractive));
         }
 
         // Enable/disable options in the context menu
@@ -403,14 +507,15 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ModSlotView), nameof(ModSlotView.ModLock));
+            // ModLock is compiled into this
+            return AccessTools.DeclaredMethod(typeof(ModSlotView), nameof(ModSlotView.SetLocked));
         }
 
         // Enable context menu on normally unmoddable slots, maybe keep them gray
         [PatchPostfix]
-        public static void Postfix(ModSlotView __instance, ref bool ____locked, CanvasGroup ____canvasGroup, ItemController ___ItemController)
+        public static void Postfix(ModSlotView __instance, Slot slot)
         {
-            if (__instance.Slot.Locked)
+            if (slot.Locked)
             {
                 // Soft armor slots - make them interactable for basic functionality (still can't be moved)
                 if (__instance.TryGetArmorSlot(out _, out _))
@@ -423,9 +528,9 @@ public static class WeaponModdingPatches
             }
 
             // Keep it grayed out and warning text if its not draggable, even if context menu is enabled
-            if (CanModify(__instance.Slot.ContainedItem, ___ItemController as InventoryController, out _))
+            if (CanModify(slot.ContainedItem, __instance.ItemController as InventoryController, out _))
             {
-                ____locked = false;
+                __instance._locked = false;
                 __instance._canvasGroup.alpha = 1f;
             }
 
@@ -440,7 +545,7 @@ public static class WeaponModdingPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(MoveResult), nameof(MoveResult.CanExecute));
+            return AccessTools.DeclaredMethod(typeof(MoveResult), nameof(MoveResult.CanExecute));
         }
 
         [PatchPrefix]
@@ -460,7 +565,7 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(Mod), nameof(Mod.CanBeMoved));
+            return AccessTools.DeclaredMethod(typeof(Mod), nameof(Mod.CanBeMoved));
         }
 
         [PatchPostfix]
@@ -490,7 +595,7 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.MovePathCheck));
+            return AccessTools.DeclaredMethod(typeof(ItemManipulator), nameof(ItemManipulator.MovePathCheck));
         }
 
         // This gets invoked when dragging items around between slots
@@ -517,7 +622,8 @@ public static class WeaponModdingPatches
                     if (weapon != null)
                     {
                         bool equipped = inventoryController != null && inventoryController.ID == weapon.Owner.ID && inventoryController.IsItemEquipped(weapon);
-                        __result = equipped ? new VitalPartInHandsError() : new NotModdableWithoutMultitoolError(item);
+                        Error error = equipped ? DisplayableError.Localized("Vital mod weapon in hands") : new NotModdableWithoutMultitoolError(item);
+                        __result = error;
                     }
                 }
             }
@@ -531,49 +637,23 @@ public static class WeaponModdingPatches
                     return;
                 }
 
-                __result = default;
+                __result = new Option<None>(None._);
             }
             else if (__result.Succeeded && !canModify)
             {
                 // Some actions had nothing preventing them except making the slot not block raycasts. Need to supply the error in these cases
                 if (item is Mod)
                 {
-                    __result = new VitalPartInHandsError();
+                    __result = DisplayableError.Localized("Vital mod weapon in hands");
                 }
                 else if (item is ArmorPlate)
                 {
-                    __result = new ArmorPlatesInRaidError();
+                    __result = DisplayableError.Localized("Equipped locked slot");
                 }
                 else
                 {
                     __result = new StringError("UIFixes: Unexpected type failed CanModify");
                 }
-            }
-        }
-
-        private class VitalPartInHandsError : InventoryError
-        {
-            public override string GetLocalizedDescription()
-            {
-                return ToString().Localized();
-            }
-
-            public override string ToString()
-            {
-                return "Vital mod weapon in hands";
-            }
-        }
-
-        private class ArmorPlatesInRaidError : InventoryError
-        {
-            public override string GetLocalizedDescription()
-            {
-                return ToString().Localized();
-            }
-
-            public override string ToString()
-            {
-                return "Equipped locked slot";
             }
         }
     }
@@ -584,7 +664,7 @@ public static class WeaponModdingPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(CompoundItem), nameof(CompoundItem.Apply));
+            return AccessTools.DeclaredMethod(typeof(CompoundItem), nameof(CompoundItem.Apply));
         }
 
         [PatchPrefix]
@@ -658,17 +738,17 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemSpecificationPanel), nameof(ItemSpecificationPanel.GetModLockedState));
+            return AccessTools.DeclaredMethod(typeof(ItemSpecificationPanel), nameof(ItemSpecificationPanel.GetModLockedState));
         }
 
         [PatchPostfix]
-        public static void Postfix(Slot slot, ref KeyValuePair<EModLockedState, ModSlotView.TooltipData> __result, ItemController ____itemController)
+        public static void Postfix(ItemSpecificationPanel __instance, Slot slot, ref Il2CppSystem.Collections.Generic.KeyValuePair<EModLockedState, ModSlotView.TooltipData> __result)
         {
             if (__result.Value.Error == "<color=red>" + "Raid lock".Localized() + "</color>")
             {
-                if (CanModify(slot, ____itemController as InventoryController, out string error))
+                if (CanModify(slot, __instance._itemController as InventoryController, out string error))
                 {
-                    __result = new(EModLockedState.Unlocked, new()
+                    __result = new(EModLockedState.Unlocked, new ModSlotView.TooltipData
                     {
                         Error = string.Empty,
                         ItemName = __result.Value.ItemName
@@ -676,7 +756,7 @@ public static class WeaponModdingPatches
                 }
                 else
                 {
-                    __result = new(EModLockedState.RaidLock, new()
+                    __result = new(EModLockedState.RaidLock, new ModSlotView.TooltipData
                     {
                         Error = "<color=red>" + error.Localized() + "</color>",
                         ItemName = __result.Value.ItemName
@@ -692,7 +772,7 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ArmorSlot), nameof(ArmorSlot.CanAcceptRaid));
+            return AccessTools.DeclaredMethod(typeof(ArmorSlot), nameof(ArmorSlot.CanAcceptRaid));
         }
 
         [PatchPostfix]
@@ -710,7 +790,10 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Property(typeof(Mod), nameof(Mod.RaidModdable)).GetMethod;
+            // Mod.CanBeMoved has its own copy, and its own patch
+#pragma warning disable SPT0002
+            return AccessTools.DeclaredPropertyGetter(typeof(Mod), nameof(Mod.RaidModdable));
+#pragma warning restore SPT0002
         }
 
         [PatchPostfix]
@@ -724,15 +807,15 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Property(typeof(CompoundItem), nameof(CompoundItem.VitalParts)).GetMethod;
+            return AccessTools.DeclaredPropertyGetter(typeof(CompoundItem), nameof(CompoundItem.VitalParts));
         }
 
         [PatchPrefix]
-        public static bool Prefix(ref IEnumerable<Slot> __result)
+        public static bool Prefix(ref Il2CppSystem.Collections.Generic.IEnumerable<Slot> __result)
         {
             if (CanApplyPatch.SuccessOverride)
             {
-                __result = [];
+                __result = new Il2CppSystem.Collections.Generic.List<Slot>();
                 return false;
             }
 
@@ -740,123 +823,16 @@ public static class WeaponModdingPatches
         }
     }
 
-    // Track if assembling for LongerFullIdPatch below
-    public class InAssemblePatch : ModulePatch
-    {
-        public static bool Assembling = false;
-
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(WeaponAssembler), nameof(WeaponAssembler.AssembleAsync));
-        }
-
-        [PatchPrefix]
-        public static void Prefix()
-        {
-            Assembling = true;
-        }
-
-        [PatchPostfix]
-        public static void Postfix()
-        {
-            Assembling = false;
-        }
-    }
-
-    // While assembling, change Slot.FullId to also append the parent's slot ID, to disambiguate
-    public class LongerFullIdPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Property(typeof(Slot), nameof(Slot.FullId)).GetMethod;
-        }
-
-        [PatchPrefix]
-        public static bool Prefix(Slot __instance, ref string __result)
-        {
-            if (!InAssemblePatch.Assembling)
-            {
-                return true;
-            }
-
-            __result = FullSlotPath(__instance);
-
-            return false;
-        }
-    }
-
-    // Builds a full slot/parent path up to the weapon, for a truly unique name
-    private static string FullSlotPath(Slot slot)
-    {
-        string fullId = $"{slot.ID} in {slot.ParentItem.TemplateId}";
-
-        if (slot.ParentItem is Weapon)
-        {
-            return fullId;
-        }
-
-        if (slot.ParentItem.Parent?.Container is Slot parentSlot)
-        {
-            return $"{fullId} in {FullSlotPath(parentSlot)}";
-        }
-
-        return fullId;
-    }
-
-    // WeaponAssembler.CheckIfAlreadyBuilt is dumb, and at one point it unions the desired mods with the installed mods, then 
-    // calls DistinctBy using this method. The default looks at TemplateId, meaning if you have two of the same item in your build it's always wrong.
-    // It would also be wrong if it's the same items but in different arrangements.
-    // Use the full slot path instead to be correct.
-    public class CheckIfAlreadyBuiltPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(WeaponAssembler), nameof(WeaponAssembler.CheckIfAlreadyBuilt));
-        }
-
-        [PatchPrefix]
-        public static bool Prefix(IEnumerable<Item> installedMods, Weapon assemblingWeapon, ref bool __result)
-        {
-            if (assemblingWeapon == null || installedMods == null)
-            {
-                __result = false;
-                return false;
-            }
-
-            int installedCount = installedMods.Count();
-
-            var currentMods = assemblingWeapon.AllSlots.Select(slot => slot.ContainedItem).OfType<Mod>();
-            if (installedCount != currentMods.Count())
-            {
-                __result = false;
-                return false;
-            }
-
-            var dedupedMods = installedMods.Union(currentMods).DistinctBy(item =>
-            {
-                if (item.Parent?.Container is Slot parentSlot)
-                {
-                    return $"{item.TemplateId} in {FullSlotPath(parentSlot)}";
-                }
-
-                return item.TemplateId.ToString();
-            });
-
-            __result = dedupedMods.Count() == installedCount;
-            return false;
-        }
-    }
-
     public class DisassembleAllPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemUiContext), nameof(ItemUiContext.DisassembleOperationsList));
+            return AccessTools.DeclaredMethod(typeof(ItemUiContext), nameof(ItemUiContext.DisassembleOperationsList));
         }
 
         // BSG's implemention uses a lazy-eval linq that doesn't see mods that are nested once the higher level mod is removed
         [PatchPrefix]
-        public static bool Prefix(ItemUiContext __instance, ItemContext itemContext, bool simulate, ref List<OperationResult> __result, ItemController ____itemController)
+        public static bool Prefix(ItemUiContext __instance, ItemContext itemContext, bool simulate, ref Il2CppSystem.Collections.Generic.List<OperationResult> __result)
         {
             if (!Settings.FullyDisassemble.Value)
             {
@@ -869,11 +845,11 @@ public static class WeaponModdingPatches
                 throw new ArgumentException("Item to disassemble is not a weapon");
             }
 
-            List<OperationResult> operations = [];
-            foreach (Mod mod in weapon.Mods.Where(__instance.CG_DisassembleOperationsList).ToArray()) // ToArray copies the list so it's set
+            Il2CppSystem.Collections.Generic.List<OperationResult> operations = new();
+            foreach (Mod mod in weapon.Mods.Where(m => __instance._itemController.Examined(m)).ToArray()) // ToArray copies the list so it's set
             {
                 ItemContext itemContextAbstractClass = itemContext.CreateChild(mod);
-                OperationResult operation = __instance.QuickFindAppropriatePlace(itemContextAbstractClass, ____itemController, !Plugin.InRaid(), false, false);
+                OperationResult operation = __instance.QuickFindAppropriatePlace(itemContextAbstractClass, __instance._itemController, !Plugin.InRaid(), false, false);
                 if (operation.Succeeded)
                 {
                     operations.Add(operation);
@@ -882,54 +858,14 @@ public static class WeaponModdingPatches
 
             if (simulate)
             {
-                operations.RollBack();
+                for (int i = operations.Count - 1; i >= 0; i--)
+                {
+                    operations[i].Value.RollBack();
+                }
             }
 
             __result = operations;
             return false;
-        }
-    }
-
-    // The EditBuildScreen literally never finds a weapon body, because it filters the player's items down to just items of type Mod
-    // Weapons are not Mods
-    public class FindItemBodyPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(EditBuildScreen), nameof(EditBuildScreen.IsAcceptableItem));
-        }
-
-        [PatchPostfix]
-        public static void PostFix(EditBuildScreen __instance, Item itemToCheck, ref bool __result)
-        {
-            if (itemToCheck is not Weapon)
-            {
-                return;
-            }
-
-            // Need to run same checks as patched function
-            if (itemToCheck.PinLockState == EItemPinLockState.Locked)
-            {
-                return;
-            }
-
-            if (__instance.InventoryController.IsItemEquipped(itemToCheck))
-            {
-                return;
-            }
-
-            if (itemToCheck.CurrentAddress != null)
-            {
-                foreach (var (type, hideoutStash) in __instance.InventoryController.Inventory.HideoutAreaStashes)
-                {
-                    if (HideoutAreaStashController.IsContainerOfItemIsLocalStash(itemToCheck.CurrentAddress.Container, hideoutStash))
-                    {
-                        return;
-                    }
-                }
-            }
-
-            __result = itemToCheck.Parent.Container.ParentItem.IsContainer;
         }
     }
 
@@ -938,20 +874,25 @@ public static class WeaponModdingPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.PropertyGetter(typeof(EditBuildScreen), nameof(EditBuildScreen.AssembleHoverErrorText));
+            // The combination of _assemblingInProgress and _assemblingAvailable, which also sets the tooltip
+            return Il2CppMethods.ByNativeName(typeof(EditBuildScreen), "<get_DisplayAssembleButton>b__58_0");
         }
 
         [PatchPostfix]
-        public static void Postfix(ref string __result, Item ___Item, ItemContext ____itemContext, Item ____itemBody)
+        public static void Postfix(EditBuildScreen __instance, bool isAssembling, bool __result)
         {
-            List<Mod> installedMods = WeaponAssembler.GetInstalledMods(____itemBody as Weapon);
+            if (__result || isAssembling)
+            {
+                return;
+            }
 
             // Due to when this is called, Item may not be set yet, but I can still grab it through the parent class's context
-            var item = ___Item ?? ____itemContext.Item;
+            var item = __instance.Item ?? __instance._itemContext?.Item;
 
-            if (WeaponAssembler.CheckIfAlreadyBuilt(installedMods, item as Weapon))
+            if (__instance._itemBody is Weapon body && item is Weapon weapon && WeaponAssembler.IsSameBuild(body, weapon, false))
             {
-                __result = "Weapon has been built"; // This localized string is used as a notification on success, seems good enough for this too
+                // This localized string is used as a notification on success, seems good enough for this too
+                __instance._assembleHoverArea.SetMessageText("Weapon has been built", false);
             }
         }
     }

@@ -1,14 +1,11 @@
 ﻿using System;
-using System.Collections;
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using EFT.InputSystem;
-using EFT.InventoryLogic;
+using System.Threading.Tasks;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using SPT.Reflection.Utils;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -20,9 +17,10 @@ public static class WindowPatches
     {
         new WindowOpenPatch(nameof(ItemUiContext.Inspect)).Enable();
         new WindowOpenPatch(nameof(ItemUiContext.OpenItem)).Enable(); // grids
-        new WindowClosePatch().Enable();
+        new CloseAllWindowsPatch().Enable();
 
         new InventoryShowPatch().Enable();
+        new InventoryTabShownPatch().Enable();
         new InventoryClosePatch().Enable();
 
         new KeepWindowOnScreenPatch(nameof(ItemUiContext.Inspect)).Enable();
@@ -44,58 +42,84 @@ public static class WindowPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(List<ItemUiContext.WindowData> ____windows)
+        public static void Postfix(ItemUiContext __instance)
         {
-            if (____windows.LastOrDefault() is ItemUiContext.WindowData windowData)
+            if (__instance._windows.LastOrDefault() is ItemUiContext.WindowData windowData)
             {
                 WindowManager.Instance.OnOpen(windowData);
             }
         }
     }
 
-    public class WindowClosePatch : ModulePatch
+    // Screens close all windows when they change. Only windows that were closed on their own shouldn't be restored
+    public class CloseAllWindowsPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(Window<>).MakeGenericType([typeof(WindowContext)]), nameof(Window<>.CloseAsync));
+            return AccessTools.Method(typeof(ItemUiContext), nameof(ItemUiContext.CloseAllWindows));
         }
 
-        [PatchPostfix]
-        public static void Postfix(Window<WindowContext> __instance)
+        [PatchPrefix]
+        public static void Prefix()
         {
-            WindowManager.Instance.OnClose(__instance);
+            WindowManager.ClosingAllWindows = true;
+        }
+
+        [PatchFinalizer]
+        public static void Finalizer()
+        {
+            WindowManager.ClosingAllWindows = false;
         }
     }
+
+    // Whether the inventory is opening, and the windows have to be restored once it has
+    private static bool RestorePending = false;
 
     public class InventoryShowPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.DeclaredMethod(typeof(InventoryScreen), nameof(InventoryScreen.ShowWithTab));
+            return AccessTools.FirstMethod(typeof(InventoryScreen), m => m.Name == nameof(InventoryScreen.Show) && m.GetParameters().Length > 1);
         }
 
-        // The actual work of showing the inventory is in a coroutine that runs ShowWithTab, so wrap it and run after
-        [PatchPostfix]
-        public static void Postfix(ref IEnumerator __result, ItemContext ____itemContext)
+        [PatchPrefix]
+        public static void Prefix()
         {
             // Only restore windows out of raid
-            if (Plugin.InRaid())
+            RestorePending = !Plugin.InRaid();
+            if (!RestorePending)
             {
                 WindowManager.Instance.Clear();
+            }
+        }
+    }
+
+    // Showing the inventory takes a few frames, and switching to its first tab is the last thing it does
+    public class InventoryTabShownPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.DeclaredMethod(typeof(InventoryScreen), nameof(InventoryScreen.TrySwitchTab));
+        }
+
+        [PatchPostfix]
+        public static async void Postfix(InventoryScreen __instance, Il2CppSystem.Threading.Tasks.Task __result)
+        {
+            if (!RestorePending)
+            {
                 return;
             }
 
-            __result = PostfixEnumerator(__result, ____itemContext);
-        }
+            RestorePending = false;
 
-        private static IEnumerator PostfixEnumerator(IEnumerator enumerator, ItemContext itemContext)
-        {
-            while (enumerator.MoveNext())
+            // WhenAny, because it doesn't throw if the task failed
+            await Task.WhenAny(__result.AsManaged());
+            await Task.Yield();
+
+            if (__instance != null && __instance.isActiveAndEnabled)
             {
-                yield return enumerator.Current;
+                WindowManager.Instance.RestoreWindows(__instance._itemContext);
             }
-
-            WindowManager.Instance.RestoreWindows(itemContext);
         }
     }
 

@@ -2,7 +2,7 @@
 using Diz.LanguageExtensions;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -20,7 +20,10 @@ public static class FixTraderControllerPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemController), nameof(ItemController.ExecutePossibleAction), [typeof(ItemContext), typeof(Item), typeof(bool), typeof(bool)]);
+            return AccessTools.DeclaredMethod(
+                typeof(ItemController),
+                nameof(ItemController.ExecutePossibleAction),
+                [typeof(ItemContext), typeof(Item), typeof(bool), typeof(bool)]);
         }
 
         // Recreating this function to add the comment section, so calling this with simulate = false doesn't break everything
@@ -39,19 +42,14 @@ public static class FixTraderControllerPatches
             {
                 // This is a little hairy, as *some* prefix didn't want to run. If MergeConsumables is present, assume it's that.
                 // If MC succeeded, bail out. If it failed, we might still want to swap
-                if (Plugin.MergeConsumablesPresent() && __result.Succeeded)
+                if (Plugin.MergeConsumablesPresent() && __result is { Succeeded: true })
                 {
                     return __runOriginal;
                 }
             }
 
-            ItemController.CG_ExecutePossibleAction1 opStruct;
-            opStruct.targetItem = targetItem;
-            opStruct.ItemController = __instance;
-            opStruct.simulate = simulate;
-            opStruct.item = itemContext.Item;
-
-            Error error = new NoPossibleActionsError(opStruct.item);
+            Item item = itemContext.Item;
+            Error error = new NoPossibleActionsError(item);
             bool mergeAvailable = itemContext.MergeAvailable;
             bool splitAvailable = itemContext.SplitAvailable;
             partialTransferOnly &= splitAvailable;
@@ -60,30 +58,34 @@ public static class FixTraderControllerPatches
             {
                 if (partialTransferOnly)
                 {
-                    __result = __instance.CG_ExecutePossibleAction2(ref error, ref opStruct);
+                    __result = ItemManipulator.TransferMax(item, targetItem, int.MaxValue, __instance, simulate);
                     return false;
                 }
 
-                var operation = __instance.CG_ExecutePossibleAction(ref error, ref opStruct);
+                OperationResult operation = ItemManipulator.Merge(item, targetItem, __instance, simulate);
                 if (operation.Succeeded)
                 {
                     __result = operation;
                     return false;
                 }
+
+                KeepInventoryError(operation, ref error);
             }
 
-            if (opStruct.targetItem is IApplicable applicable)
+            if (targetItem is IApplicable applicable)
             {
                 // Modified section - If split isn't available, the code in apply needs to do full merge or transfer
-                if (!splitAvailable)
+                OperationResult operation;
+                try
                 {
-                    BlockPartialTransfers = true;
+                    BlockPartialTransfers = !splitAvailable;
+                    operation = applicable.Apply(__instance, item, int.MaxValue, simulate);
                 }
-
-                var operation = __instance.CG_ExecutePossibleAction1(applicable, ref error, ref opStruct);
-
-                // Restore default behavior
-                BlockPartialTransfers = false;
+                finally
+                {
+                    // Restore default behavior
+                    BlockPartialTransfers = false;
+                }
                 // End modified section
 
                 if (operation.Succeeded)
@@ -101,20 +103,35 @@ public static class FixTraderControllerPatches
                     }
                     // End added section
                 }
+                else
+                {
+                    KeepInventoryError(operation, ref error);
+                }
             }
 
             if (mergeAvailable && splitAvailable)
             {
-                var operation = __instance.CG_ExecutePossibleAction2(ref error, ref opStruct);
+                OperationResult operation = ItemManipulator.TransferMax(item, targetItem, int.MaxValue, __instance, simulate);
                 if (operation.Succeeded)
                 {
                     __result = operation;
                     return false;
                 }
+
+                KeepInventoryError(operation, ref error);
             }
 
             __result = error;
             return false;
+        }
+
+        // The last inventory error of everything that was tried is the one to show
+        private static void KeepInventoryError(OperationResult operation, ref Error error)
+        {
+            if (operation.Error is InventoryError inventoryError)
+            {
+                error = inventoryError;
+            }
         }
     }
 
@@ -122,7 +139,7 @@ public static class FixTraderControllerPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.TransferOrMerge));
+            return AccessTools.DeclaredMethod(typeof(ItemManipulator), nameof(ItemManipulator.TransferOrMerge));
         }
 
         // Copied from original but without TransferMax call - just Merge
@@ -135,13 +152,10 @@ public static class FixTraderControllerPatches
             }
 
             OperationResult<MergeResult> operation = ItemManipulator.Merge(item, targetItem, itemController, simulate);
-            if (operation.Succeeded)
-            {
-                __result = operation.Cast<MergeResult, ITransferOrMergeResult>();
-                return false;
-            }
+            __result = operation.Succeeded
+                ? new OperationResult<ITransferOrMergeResult>(operation.Value)
+                : new OperationResult<ITransferOrMergeResult>(operation.Error);
 
-            __result = operation.Error;
             return false;
         }
     }

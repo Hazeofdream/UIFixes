@@ -1,8 +1,9 @@
-﻿using System.Reflection;
+﻿using System;
+using System.Reflection;
 using EFT.UI;
 using EFT.UI.Ragfair;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -10,6 +11,8 @@ namespace UIFixes;
 
 public static class SyncScrollPositionPatches
 {
+    private static readonly Action<Vector2> UpdateScrollPosition = position => StashScrollPosition = position.y;
+
     private static float StashScrollPosition = 1f;
 
     public static void Enable()
@@ -18,25 +21,30 @@ public static class SyncScrollPositionPatches
         new SyncOfferStashScrollPatch().Enable();
     }
 
-    private static void UpdateScrollPosition(Vector2 position)
-    {
-        StashScrollPosition = position.y;
-    }
-
     private static void SynchronizeScrollRect(UIInputNode element, ScrollRect scrollRect = null)
     {
-        if (!Settings.SynchronizeStashScrolling.Value || element == null || (scrollRect ??= element.GetComponentInChildren<ScrollRect>()) == null)
+        if (!Settings.SynchronizeStashScrolling.Value || element == null)
+        {
+            return;
+        }
+
+        if (scrollRect == null)
+        {
+            scrollRect = element.GetComponentInChildren<ScrollRect>();
+        }
+
+        if (scrollRect == null)
         {
             return;
         }
 
         scrollRect.onValueChanged.RemoveListener(UpdateScrollPosition);
 
-        scrollRect.WaitForEndOfFrame(() =>
+        scrollRect.WaitForEndOfFrame(Il2CppHelper.Once(() =>
         {
             scrollRect.verticalNormalizedPosition = StashScrollPosition;
             scrollRect.onValueChanged.AddListener(UpdateScrollPosition);
-        });
+        }));
     }
 
     public class SyncStashScrollPatch : ModulePatch

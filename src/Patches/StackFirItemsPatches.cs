@@ -2,7 +2,7 @@
 using System.Reflection;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -22,9 +22,17 @@ public static class StackFirItemsPatches
         }
 
         [PatchPrefix]
-        public static bool Prefix(IEnumerable<IContainer> containersToPut, Item itemToMerge, ref Item mergeableItem, int overrideCount, ref bool __result)
+        public static bool Prefix(
+            Il2CppSystem.Collections.Generic.IEnumerable<IContainer> containersToPut,
+            Item itemToMerge,
+            ref StackableItem mergeableItem,
+            int overrideCount,
+            ref bool __result)
         {
-            __result = Sorter.FindStackForMerge(containersToPut, itemToMerge, out mergeableItem, overrideCount);
+            __result = Sorter.FindStackForMerge(containersToPut, itemToMerge, out Item item, overrideCount);
+
+            // The game only stacks StackableItems, but the methods this gets passed to work with any item that has a stack size
+            mergeableItem = item == null ? null : item as StackableItem ?? new StackableItem(item.Pointer);
             return false;
         }
     }

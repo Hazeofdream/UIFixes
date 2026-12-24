@@ -11,7 +11,7 @@ public class LinkedSlotSearchRouter(JsonUtil jsonUtil, RagfairCallbacks ragfairC
         jsonUtil,
         [
             new RouteAction<LinkedSlotSearchRequestData>(
-                "/uifixes/ragfair/find",
+                "/uifixes/client/ragfair/find",
                 async (url, info, sessionID, output, cancellationToken) => await ragfairCallbacks.Search(url, info, sessionID)
             ),
         ]

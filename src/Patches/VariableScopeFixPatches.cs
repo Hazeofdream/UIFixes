@@ -1,11 +1,9 @@
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Reflection.Emit;
 using EFT;
-using EFT.CameraControl;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace UIFixes;
@@ -19,8 +17,6 @@ public static class VariableScopeFixPatches
         {
             new FirearmsUpdateModsPatch().Enable();
             new FirearmsValidateScopeSmoothZoomPatch().Enable();
-            new PlayerCameraLateUpdateTranspiler().Enable();
-            new OpticRetriceUpdateTransformPatch().Enable();
         }
     }
 
@@ -28,7 +24,7 @@ public static class VariableScopeFixPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return typeof(Firearms).GetMethod(nameof(Firearms.UpdateModsVisualControllers));
+            return AccessTools.Method(typeof(Firearms), nameof(Firearms.UpdateModsVisualControllers));
         }
 
         [PatchPrefix]
@@ -36,61 +32,34 @@ public static class VariableScopeFixPatches
         {
             if (__instance.Player != null && !__instance.Player.IsYourPlayer)
             {
-                __instance._tacticalComboVisualControllers = [.. __instance._weaponHierarchy.GetComponentsInChildrenActiveIgnoreFirstLevel<TacticalComboVisualController>()];
-                __instance._sightModVisualControllers = [.. __instance._weaponHierarchy.GetComponentsInChildrenActiveIgnoreFirstLevel<SightModVisualControllers>()];
-                __instance._launcherViauslControllers = [.. __instance._weaponHierarchy.GetComponentsInChildrenActiveIgnoreFirstLevel<LauncherViauslController>()];
-                __instance._bipodViewController = __instance._weaponHierarchy.GetComponentsInChildrenActiveIgnoreFirstLevel<BipodViewController>().FirstOrDefault();
+                __instance._tacticalComboVisualControllers = GetComponents<TacticalComboVisualController>(__instance);
+                __instance._sightModVisualControllers = GetComponents<SightModVisualControllers>(__instance);
+                __instance._launcherViauslControllers = GetComponents<LauncherViauslController>(__instance);
+                __instance._bipodViewController = GetComponents<BipodViewController>(__instance).FirstOrDefault();
 
                 return false;
             }
 
             return true;
         }
+
+        private static T[] GetComponents<T>(Firearms firearms) where T : Component
+        {
+            return firearms._weaponHierarchy.GetComponentsInChildrenActiveIgnoreFirstLevel<T>().ToArray();
+        }
     }
+
     public class FirearmsValidateScopeSmoothZoomPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return typeof(Firearms).GetMethod(nameof(Firearms.ValidateScopeSmoothZoomUpdate));
+            return AccessTools.Method(typeof(Firearms), nameof(Firearms.ValidateScopeSmoothZoomUpdate));
         }
 
         [PatchPrefix]
         public static bool Prefix(Firearms __instance)
         {
             return __instance.Player == null || __instance.Player.IsYourPlayer;
-        }
-    }
-
-    public class PlayerCameraLateUpdateTranspiler : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return typeof(PlayerCameraController).GetMethod(nameof(PlayerCameraController.LateUpdate));
-        }
-
-        [PatchTranspiler]
-        public static IEnumerable<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions)
-        {
-            List<CodeInstruction> newInstructions = [.. instructions];
-            for (int i = 11; i < newInstructions.Count; i++)
-            {
-                newInstructions[i].opcode = OpCodes.Ret;
-            }
-            return newInstructions;
-        }
-    }
-
-    public class OpticRetriceUpdateTransformPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return typeof(OpticRetrice).GetMethod(nameof(OpticRetrice.UpdateTransform));
-        }
-
-        [PatchPrefix]
-        public static bool Prefix(OpticRetrice __instance, OpticSight opticSight)
-        {
-            return opticSight.ScopeData != null && opticSight.ScopeData.Reticle != null && __instance.Renderer != null;
         }
     }
 }

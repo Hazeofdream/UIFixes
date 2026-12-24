@@ -1,11 +1,11 @@
-using System.Collections.Generic;
 using EFT.InventoryLogic;
+using Il2CppSystem.Collections.Generic;
 
 namespace UIFixes;
 
 public static class ItemCacheHelper
 {
-    private static readonly List<Item> AllItemsCache = [];
+    private static readonly List<Item> AllItemsCache = new();
 
     public static void UpdateAllItemsCache(InventoryController inventoryController)
     {

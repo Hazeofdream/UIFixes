@@ -402,3 +402,6 @@ FodyWeavers.xsd
 
 # AI stuff
 .claude/
+
+# Zip with the build output
+/Tyfon.UIFixes.zip

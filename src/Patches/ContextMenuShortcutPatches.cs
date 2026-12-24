@@ -5,16 +5,15 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using TMPro;
+using UnityEngine;
 using UnityEngine.EventSystems;
 
 namespace UIFixes;
 
 public static class ContextMenuShortcutPatches
 {
-    private static TMP_InputField LastSelectedInput = null;
-
     public static void Enable()
     {
         new ItemUiContextPatch().Enable();
@@ -23,14 +22,14 @@ public static class ContextMenuShortcutPatches
 
         new TradingPanelRegisterContextPatch().Enable();
         new TradingPanelUnregisterContextPatch().Enable();
-
-        new SelectCurrentContextPatch().Enable();
-        new DeselectCurrentContextPatch().Enable();
     }
 
     public class ItemUiContextPatch : ModulePatch
     {
         private static ContextInteractions<EItemInfoButton> Interactions;
+
+        private static bool ItemContextRegistered = false;
+        private static TMP_InputField LastSelectedInput = null;
 
         protected override MethodBase GetTargetMethod()
         {
@@ -38,15 +37,16 @@ public static class ContextMenuShortcutPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(ItemUiContext __instance, DragItemContext ____dragItemContext)
+        public static void Postfix(ItemUiContext __instance)
         {
             // Need an item context to operate on
             ItemContext itemContext = __instance.CurrentItemContext;
+            BlockTextInput(itemContext != null);
 
             // itemContext is what the mouse is over
-            // ___itemContextClass is the currently dragged item
+            // _dragItemContext is the currently dragged item
             // Only do anything if the mouse is over an item and nothing is being dragged
-            if (itemContext == null || ____dragItemContext != null)
+            if (itemContext == null || __instance._dragItemContext != null)
             {
                 return;
             }
@@ -150,9 +150,43 @@ public static class ContextMenuShortcutPatches
             Interactions = null;
         }
 
+        // Keybinds don't work if a textbox has focus - setting the textbox to readonly seems the best way to fix this
+        // without changing selection and causing weird side effects
+        private static void BlockTextInput(bool itemContextRegistered)
+        {
+            if (ItemContextRegistered == itemContextRegistered)
+            {
+                return;
+            }
+
+            ItemContextRegistered = itemContextRegistered;
+
+            if (LastSelectedInput != null)
+            {
+                LastSelectedInput.readOnly = false;
+            }
+
+            LastSelectedInput = null;
+
+            if (!itemContextRegistered || !Settings.ItemContextBlocksTextInputs.Value)
+            {
+                return;
+            }
+
+            GameObject selected = EventSystem.current?.currentSelectedGameObject;
+            if (selected != null)
+            {
+                LastSelectedInput = selected.GetComponent<TMP_InputField>();
+                if (LastSelectedInput != null)
+                {
+                    LastSelectedInput.readOnly = true;
+                }
+            }
+        }
+
         private static void TryInteraction(ItemUiContext itemUiContext, ItemContext itemContext, EItemInfoButton interaction, EItemInfoButton[] fallbackInteractions = null)
         {
-            Interactions ??= itemUiContext.GetItemContextInteractions(itemContext, null);
+            Interactions ??= itemUiContext.GetItemContextInteractions(itemContext);
             if (!Interactions.ExecuteInteraction(interaction) && fallbackInteractions != null)
             {
                 foreach (var fallbackInteraction in fallbackInteractions)
@@ -207,10 +241,10 @@ public static class ContextMenuShortcutPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(HideoutItemView __instance, ItemUiContext ___ItemUiContext)
+        public static void Postfix(HideoutItemView __instance)
         {
             // Without waiting, this somehow causes a race condition and doesn't work.
-            __instance.WaitForEndOfFrame(() => ___ItemUiContext.RegisterCurrentItemContext(__instance.ItemContext));
+            __instance.WaitForEndOfFrame(Il2CppHelper.Once(() => __instance.ItemUiContext.RegisterCurrentItemContext(__instance.ItemContext)));
         }
     }
 
@@ -218,13 +252,13 @@ public static class ContextMenuShortcutPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(TradingRequisitePanel), nameof(TradingRequisitePanel.CG_Awake)); // OnHoverStart
+            return AccessTools.Method(typeof(TradingRequisitePanel), nameof(TradingRequisitePanel._Awake_b__10_0)); // OnHoverStart
         }
 
         [PatchPostfix]
-        public static void Postfix(ItemUiContext ____itemUiContext, ItemContext ____itemContext)
+        public static void Postfix(TradingRequisitePanel __instance)
         {
-            ____itemUiContext.RegisterCurrentItemContext(____itemContext);
+            __instance._itemUiContext.RegisterCurrentItemContext(__instance._itemContext);
         }
     }
 
@@ -232,65 +266,13 @@ public static class ContextMenuShortcutPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(TradingRequisitePanel), nameof(TradingRequisitePanel.CG_Awake1)); // OnHoverEnd
+            return AccessTools.Method(typeof(TradingRequisitePanel), nameof(TradingRequisitePanel._Awake_b__10_1)); // OnHoverEnd
         }
 
         [PatchPostfix]
-        public static void Postfix(ItemUiContext ____itemUiContext, ItemContext ____itemContext)
+        public static void Postfix(TradingRequisitePanel __instance)
         {
-            ____itemUiContext.UnregisterCurrentItemContext(____itemContext);
-        }
-    }
-
-    // Keybinds don't work if a textbox has focus - setting the textbox to readonly seems the best way to fix this
-    // without changing selection and causing weird side effects
-    public class SelectCurrentContextPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(ItemUiContext), nameof(ItemUiContext.RegisterCurrentItemContext));
-        }
-
-        [PatchPostfix]
-        public static void Postfix()
-        {
-            if (!Settings.ItemContextBlocksTextInputs.Value)
-            {
-                return;
-            }
-
-            if (EventSystem.current?.currentSelectedGameObject != null)
-            {
-                LastSelectedInput = EventSystem.current.currentSelectedGameObject.GetComponent<TMP_InputField>();
-                if (LastSelectedInput != null)
-                {
-                    LastSelectedInput.readOnly = true;
-                }
-            }
-        }
-    }
-
-    public class DeselectCurrentContextPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(ItemUiContext), nameof(ItemUiContext.UnregisterCurrentItemContext));
-        }
-
-        [PatchPostfix]
-        public static void Postfix()
-        {
-            if (!Settings.ItemContextBlocksTextInputs.Value)
-            {
-                return;
-            }
-
-            if (LastSelectedInput != null)
-            {
-                LastSelectedInput.readOnly = false;
-            }
-
-            LastSelectedInput = null;
+            __instance._itemUiContext.UnregisterCurrentItemContext(__instance._itemContext);
         }
     }
 }

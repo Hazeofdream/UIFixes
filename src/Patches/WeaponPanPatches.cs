@@ -1,10 +1,10 @@
+using System;
 using System.Reflection;
 using EFT.InputSystem;
 using EFT.UI;
-using EFT.UI.Screens;
 using EFT.UI.WeaponModding;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -28,7 +28,7 @@ public static class WeaponPanPatches
         var camera = weaponPreview.WeaponPreviewCamera;
         var cameraTransform = camera.transform;
 
-        var previewPivot = weaponPreview.R().PreviewPivot;
+        var previewPivot = weaponPreview._previewPivot;
         var rotator = weaponPreview.Rotator;
 
         var baseSpeed = 0.00035f * 1080f / Screen.height;
@@ -99,7 +99,7 @@ public static class WeaponPanPatches
         [PatchPrefix]
         public static void Prefix(EditBuildScreen __instance)
         {
-            SetupPanning(__instance, __instance._weaponPreview, __instance._viewporter);
+            SetupPanning(__instance._weaponPreview, __instance._viewporter);
         }
     }
 
@@ -113,37 +113,42 @@ public static class WeaponPanPatches
         [PatchPrefix]
         public static void Prefix(WeaponModdingScreen __instance)
         {
-            SetupPanning(__instance, __instance._weaponPreview, __instance._viewporter);
+            SetupPanning(__instance._weaponPreview, __instance._viewporter);
         }
     }
 
-    private static void SetupPanning(UIScreen screen, WeaponPreview weaponPreview, CameraViewporter viewporter)
+    private static void SetupPanning(WeaponPreview weaponPreview, CameraViewporter viewporter)
     {
-        if (viewporter.TryGetComponent<DragTrigger>(out var dragTrigger))
+        var dragTrigger = viewporter.GetComponent<DragTrigger>();
+        if (dragTrigger == null)
         {
-            dragTrigger.onBeginDrag += eventData =>
-            {
-                IsPanning = eventData.button == PointerEventData.InputButton.Middle;
-            };
-
-            dragTrigger.onDrag += eventData =>
-            {
-                if (!Settings.WeaponPanDrag.Value)
-                {
-                    return;
-                }
-
-                if (eventData.button == PointerEventData.InputButton.Middle && screen != null && weaponPreview != null)
-                {
-                    PanCamera(eventData, weaponPreview);
-                }
-            };
-
-            dragTrigger.onEndDrag += eventData =>
-            {
-                IsPanning = false;
-            };
+            return;
         }
+
+        dragTrigger.onBeginDrag += new Action<PointerEventData>(eventData =>
+        {
+            IsPanning = eventData.button == PointerEventData.InputButton.Middle;
+        });
+
+        dragTrigger.onDrag += new Action<PointerEventData>(eventData =>
+        {
+            if (!Settings.WeaponPanDrag.Value)
+            {
+                return;
+            }
+
+            if (eventData.button == PointerEventData.InputButton.Middle && weaponPreview != null)
+            {
+                PanCamera(eventData, weaponPreview);
+            }
+        });
+
+        dragTrigger.onEndDrag += new Action<PointerEventData>(_ =>
+        {
+            IsPanning = false;
+        });
+
+        dragTrigger.OnDestroyed(() => weaponPreview = null);
     }
 
     // Called from OnBeginDrag
@@ -153,7 +158,10 @@ public static class WeaponPanPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(WeaponModdingScreen), nameof(WeaponModdingScreen.ShouldLockCursor));
+            // Declared on the base class, which the edit build screen shares. Panning is the only time this changes anything
+            return AccessTools.DeclaredMethod(
+                typeof(ItemObserveScreen<WeaponModdingScreen.WeaponModdingScreenController, WeaponModdingScreen>),
+                nameof(WeaponModdingScreen.ShouldLockCursor));
         }
 
         [PatchPostfix]

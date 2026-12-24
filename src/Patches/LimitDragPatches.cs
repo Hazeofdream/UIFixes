@@ -3,8 +3,8 @@ using System.Linq;
 using System.Reflection;
 using Diz.Utils;
 using EFT.UI;
-using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -28,7 +28,7 @@ public static class LimitDragPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(type, methodName);
+            return Il2CppMethods.ByNativeName(type, methodName);
         }
 
         [PatchPrefix]

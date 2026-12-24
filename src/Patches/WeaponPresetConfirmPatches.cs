@@ -1,15 +1,11 @@
-﻿using System;
-using System.Linq;
-using System.Reflection;
-using System.Threading.Tasks;
+﻿using System.Reflection;
 using Comfort.Common;
-using Diz.Binding;
 using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.Builds;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -38,8 +34,9 @@ public static class WeaponPresetConfirmPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            Type type = typeof(EditBuildScreen).GetNestedTypes().Single(x => x.GetMethod("CloseScreenInterruption") != null); // EditBuildScreen.GClass3591
-            return AccessTools.Method(type, "CloseScreenInterruption");
+            return AccessTools.DeclaredMethod(
+                typeof(EditBuildScreen.EditBuildScreenController),
+                nameof(EditBuildScreen.EditBuildScreenController.CloseScreenInterruption));
         }
 
         [PatchPrefix]
@@ -53,11 +50,11 @@ public static class WeaponPresetConfirmPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(EditBuildScreen), nameof(EditBuildScreen.TryCloseScreen));
+            return AccessTools.DeclaredMethod(typeof(EditBuildScreen), nameof(EditBuildScreen.TryCloseScreen));
         }
 
         [PatchPrefix]
-        public static bool Prefix(ref Task<bool> __result)
+        public static bool Prefix(ref Il2CppSystem.Threading.Tasks.Task<bool> __result)
         {
             if (MoveForward && Settings.ShowPresetConfirmations.Value == WeaponPresetConfirmationOption.Always)
             {
@@ -69,7 +66,7 @@ public static class WeaponPresetConfirmPatches
                 return true;
             }
 
-            __result = Task.FromResult(true);
+            __result = Il2CppSystem.Threading.Tasks.Task.FromResult(true);
             return false;
         }
     }
@@ -78,10 +75,10 @@ public static class WeaponPresetConfirmPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            // TODO: This was rewritten, probably doesn't work
-            return AccessTools.Method(typeof(EditBuildScreen), nameof(EditBuildScreen.SaveAsBuild));
+            return AccessTools.DeclaredMethod(typeof(EditBuildScreen), nameof(EditBuildScreen.SaveAsBuild));
         }
 
+        // The name window is requested before the first await, so it happens between prefix and postfix
         [PatchPrefix]
         public static void Prefix(bool asNewBuild)
         {
@@ -99,7 +96,7 @@ public static class WeaponPresetConfirmPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemUiContext), nameof(ItemUiContext.ShowEditBuildNameWindow));
+            return AccessTools.DeclaredMethod(typeof(ItemUiContext), nameof(ItemUiContext.ShowEditBuildNameWindow));
         }
 
         [PatchPrefix]
@@ -110,8 +107,10 @@ public static class WeaponPresetConfirmPatches
                 return true;
             }
 
-            __result = new EditBuildNameWindowContext();
-            __result.AcceptCompletionSource.SetResult(savedName); // Don't use Accept(), it's stupid
+            var context = new EditBuildNameWindowContext();
+            context.AcceptCompletionSource.SetResult(savedName); // Don't use Accept(), it's stupid
+            __result = context;
+
             Singleton<GUISounds>.Instance.PlayUISound(EUISoundType.ButtonClick);
             return false;
         }
@@ -128,9 +127,9 @@ public static class WeaponPresetConfirmPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(BindableState<bool> ____itemChanged)
+        public static void Postfix(EditBuildScreen __instance)
         {
-            ____itemChanged.Value = false;
+            __instance._itemChanged.Value = false;
         }
     }
 }

@@ -2,12 +2,12 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using Diz.Utils;
 using EFT.InventoryLogic;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
+using Grid = EFT.InventoryLogic.Grid;
 
 namespace UIFixes;
 
@@ -102,24 +102,25 @@ public static class ReorderGridsPatches
                 return;
             }
 
-            var pairs = compoundItem.Grids.Zip(__instance._presetGridViews, (g, gv) => new KeyValuePair<Grid, GridView>(g, gv));
-            var sortedPairs = SortGrids(__instance, pairs);
+            GridView[] gridViews = __instance._presetGridViews.ToArray();
+            var pairs = compoundItem.Grids.Zip(gridViews, (g, gv) => new KeyValuePair<Grid, GridView>(g, gv));
+            var sortedPairs = SortGrids(__instance, pairs).ToArray();
 
             GridView[] orderedGridViews = [.. sortedPairs.Select(pair => pair.Value)];
 
             // Populate the gridmap
             if (!GridMaps.ContainsKey(compoundItem.TemplateId))
             {
-                int[] map = new int[__instance._presetGridViews.Length];
-                for (int i = 0; i < __instance._presetGridViews.Length; i++)
+                int[] map = new int[gridViews.Length];
+                for (int i = 0; i < gridViews.Length; i++)
                 {
-                    map[i] = orderedGridViews.IndexOf(__instance._presetGridViews[i]);
+                    map[i] = Array.IndexOf(orderedGridViews, gridViews[i]);
                 }
 
                 GridMaps.Add(compoundItem.TemplateId, map);
             }
 
-            compoundItem.Grids = [.. sortedPairs.Select(pair => pair.Key)];
+            compoundItem.Grids = sortedPairs.Select(pair => pair.Key).ToArray();
             __instance._presetGridViews = orderedGridViews;
 
             compoundItem.SetReordered(true);
@@ -130,7 +131,7 @@ public static class ReorderGridsPatches
             TemplatedGridsView __instance,
             IEnumerable<KeyValuePair<Grid, GridView>> pairs)
         {
-            RectTransform parentView = __instance.RectTransform();
+            RectTransform parentView = __instance.RectTransform;
             Vector2 parentPosition = parentView.pivot.y == 1 ? parentView.position : new Vector2(parentView.position.x, parentView.position.y + parentView.sizeDelta.y);
             Vector2 gridSize = new(64f * parentView.lossyScale.x, 64f * parentView.lossyScale.y);
 

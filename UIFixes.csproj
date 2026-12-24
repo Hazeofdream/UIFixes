@@ -1,61 +1,111 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+    SPT 5.0 client mod: EFT on IL2CPP, BepInEx 6, .NET 10.
+    Game types come from the interop assemblies BepInEx generates in BepInEx\interop the first time the
+    game starts. They change with every game update, so rebuild after a game patch.
+
+    dotnet build UIFixes.csproj -c Release                        also builds the server mod and packs both into
+                                                                  Tyfon.UIFixes.zip in this folder
+    dotnet build UIFixes.csproj -c Release -p:DeployToGame=true   also copies both into the SPT install
+    -p:SptDir="D:\Some\SPT"                                       uses another install
+    -p:FikaDir="D:\Some\Fika"                                     uses another folder with Fika.Core.dll
+  -->
+
   <Import Project="Shared.props" />
 
   <PropertyGroup>
-    <TargetFramework>netstandard2.1</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>Tyfon.UIFixes</AssemblyName>
+    <RootNamespace>UIFixes</RootNamespace>
     <Description>SPT UI Fixes</Description>
-    <SPTModType>Client</SPTModType>
     <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <Configurations>Debug;Release</Configurations>
-  </PropertyGroup>
-
-  <PropertyGroup>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType>none</DebugType>
     <DefaultItemExcludes>$(DefaultItemExcludes);UIFixes.Test\**;UIFixes.Net\**;UIFixes.Server\**</DefaultItemExcludes>
+    <Configurations>Debug;Release</Configurations>
+    <DeployToGame Condition="'$(DeployToGame)' == ''">false</DeployToGame>
+    <!-- SPT's IL2CPP analyzers flag inlined and shared patch targets. Used when they are in the NuGet cache. -->
+    <Il2CppAnalyzerDir Condition="'$(Il2CppAnalyzerDir)' == ''">$(NuGetPackageRoot)sptushonka.analyzers.il2cpp\1.3.5.1-48982.8\analyzers\dotnet\cs</Il2CppAnalyzerDir>
   </PropertyGroup>
 
   <ItemGroup>
-    <Reference Include="spt-common" />
-    <Reference Include="spt-reflection" />
-    <Reference Include="AnimationSystem.Types" />
-    <Reference Include="Assembly-CSharp" />
-    <Reference Include="Comfort" />
-    <Reference Include="Comfort.Unity" />
-    <Reference Include="CommonExtensions" />
-    <Reference Include="ConfigurationManager" />
-    <Reference Include="Fika.Core" />
-    <Reference Include="ItemComponent.Types" />
-    <Reference Include="Newtonsoft.Json" />
-    <Reference Include="Sirenix.Serialization" />
-    <Reference Include="Unity.TextMeshPro" />
-    <Reference Include="UnityEngine" />
-    <Reference Include="UnityEngine.AnimationModule" />
-    <Reference Include="UnityEngine.CoreModule" />
-    <Reference Include="UnityEngine.IMGUIModule" />
-    <Reference Include="UnityEngine.InputLegacyModule" />
-    <Reference Include="UnityEngine.TextRenderingModule" />
-    <Reference Include="UnityEngine.UI" />
-    <Reference Include="UnityEngine.UIModule" />
-    <PackageReference Include="BepInEx.Analyzers" Version="1.*" PrivateAssets="all" />
-    <PackageReference Include="BepInEx.Core" Version="5.*" />
-    <PackageReference Include="BepInEx.PluginInfoProps" Version="1.*" />
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(TargetFramework.TrimEnd(`0123456789`))' == 'net'">
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.2"
-      PrivateAssets="all" />
+    <Reference Include="$(BepInExCore)\BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(BepInExCore)\BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(BepInExCore)\BepInEx.Unity.Common.dll" Private="false" />
+    <Reference Include="$(BepInExCore)\0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInExCore)\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(BepInExCore)\Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(BepInExCore)\SemanticVersioning.dll" Private="false" />
+    <Reference Include="$(SptPlugins)\SPTushonka.Common.dll" Private="false" />
+    <Reference Include="$(SptPlugins)\SPTushonka.Reflection.dll" Private="false" />
+    <Reference Include="$(SptPlugins)\ConfigurationManager\ConfigurationManager.dll" Private="false" />
+    <Reference Include="$(FikaDir)\Fika.Core.dll" Private="false" />
+    <!-- Game types inherit across many interop assemblies, so all of them are referenced. -->
+    <Reference Include="$(Interop)\*.dll" Private="false" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="UIFixes.Net\UIFixes.Net.csproj" />
+    <ProjectReference Include="UIFixes.Net\UIFixes.Net.csproj" Private="false" OutputItemType="NetAssembly" />
+    <!-- Not referenced, only built first so that its DLL can go into the zip. -->
+    <ProjectReference Include="UIFixes.Server\UIFixes.Server.csproj" ReferenceOutputAssembly="false" OutputItemType="ServerAssembly" />
   </ItemGroup>
 
-  <Target Name="PostBuildRelease" AfterTargets="PostBuildEvent"
-    Condition="'$(Configuration)'=='Release'">
-    <Exec
-      Command='7z a -tzip dist\$(TargetName.Replace(".", "-"))-$(Version).zip $(SolutionDir)dist\BepInEx $(SolutionDir)dist\SPT_Runtime' />
+  <ItemGroup Condition="Exists('$(Il2CppAnalyzerDir)')">
+    <Analyzer Include="$(Il2CppAnalyzerDir)\*.dll" />
+  </ItemGroup>
+
+  <Target Name="CheckSptDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(Interop)\Assembly-CSharp.dll')" Text="No interop assemblies under '$(SptDir)'. Pass -p:SptDir=&lt;SPT 5.0 folder&gt;, and start the game once so BepInEx generates them." />
+    <Error Condition="!Exists('$(FikaDir)\Fika.Core.dll')" Text="No Fika.Core.dll under '$(FikaDir)'. Pass -p:FikaDir=&lt;folder with Fika.Core.dll&gt;." />
+  </Target>
+
+  <!-- Constants from the MSBuild version, so [BepInPlugin] stays in sync -->
+  <Target Name="GeneratePluginInfo" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <PluginInfoFile>$(IntermediateOutputPath)PluginInfo.g.cs</PluginInfoFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <PluginInfoLines Include="// &lt;auto-generated /&gt; Generated by the GeneratePluginInfo build target." />
+      <PluginInfoLines Include="namespace UIFixes%3B" />
+      <PluginInfoLines Include="internal static class PluginInfo" />
+      <PluginInfoLines Include="{" />
+      <PluginInfoLines Include="    public const string PLUGIN_GUID = &quot;$(AssemblyName)&quot;%3B" />
+      <PluginInfoLines Include="    public const string PLUGIN_NAME = &quot;$(Description)&quot;%3B" />
+      <PluginInfoLines Include="    public const string PLUGIN_VERSION = &quot;$(Version)&quot;%3B" />
+      <PluginInfoLines Include="}" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(PluginInfoFile)" Lines="@(PluginInfoLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(PluginInfoFile)" />
+      <FileWrites Include="$(PluginInfoFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Every build packs Tyfon.UIFixes.zip in this folder. It extracts into the SPT folder. -->
+  <Target Name="PackageZip" AfterTargets="Build">
+    <PropertyGroup>
+      <RepoDir>$(MSBuildProjectDirectory)\</RepoDir>
+      <PluginDir>BepInEx\plugins\$(AssemblyName)</PluginDir>
+      <ServerModDir>SPT_Runtime\user\mods\$(AssemblyName).Server</ServerModDir>
+      <ZipStagingDir>$(RepoDir)$(IntermediateOutputPath)zip-staging\</ZipStagingDir>
+      <ZipOutputFile>$(RepoDir)$(AssemblyName).zip</ZipOutputFile>
+    </PropertyGroup>
+    <RemoveDir Directories="$(ZipStagingDir)" />
+    <Copy SourceFiles="$(TargetPath);@(NetAssembly);$(RepoDir)LICENSE" DestinationFolder="$(ZipStagingDir)$(PluginDir)" />
+    <Copy SourceFiles="@(ServerAssembly);$(RepoDir)LICENSE" DestinationFolder="$(ZipStagingDir)$(ServerModDir)" />
+    <ZipDirectory SourceDirectory="$(ZipStagingDir)" DestinationFile="$(ZipOutputFile)" Overwrite="true" />
+    <RemoveDir Directories="$(ZipStagingDir)" />
+    <Message Importance="high" Text="Packaged $(ZipOutputFile)" />
+  </Target>
+
+  <Target Name="DeployToGame" AfterTargets="PackageZip" Condition="'$(DeployToGame)' == 'true'">
+    <Copy SourceFiles="$(TargetPath);@(NetAssembly);$(RepoDir)LICENSE" DestinationFolder="$(SptDir)\$(PluginDir)" />
+    <Copy SourceFiles="@(ServerAssembly);$(RepoDir)LICENSE" DestinationFolder="$(SptDir)\$(ServerModDir)" />
+    <Message Importance="high" Text="Deployed to $(SptDir)" />
   </Target>
 
 </Project>

@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Text;
 using EFT;
 using EFT.InventoryLogic;
@@ -7,7 +8,7 @@ using UnityEngine;
 
 namespace UIFixes;
 
-public class MultiSelectDebug : MonoBehaviour
+public class MultiSelectDebug(IntPtr pointer) : MonoBehaviour(pointer)
 {
     private GUIStyle _guiStyle;
     private Rect _guiRect = new(20, 70, 0, 0);
@@ -52,12 +53,12 @@ public class MultiSelectDebug : MonoBehaviour
             }
         }
 
-        if (MultiSelect.TaskSerializer != null)
+        if (MultiSelect.TaskSerializer is { Active: true })
         {
             builder.Append("<color=yellow>TaskSerializer active</color>\n");
         }
 
-        if (MultiSelect.LoadUnloadSerializer != null)
+        if (MultiSelect.LoadUnloadSerializer is { Active: true })
         {
             builder.Append("<color=red>Load/Unload TaskSerializer active</color>\n");
         }

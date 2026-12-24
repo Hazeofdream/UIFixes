@@ -1,10 +1,11 @@
+using System;
 using System.Collections.Generic;
 using System.Reflection;
 using EFT;
 using EFT.Quests;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace UIFixes;
@@ -28,10 +29,10 @@ public static class QuestKeysPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(DefaultUIButton ____button)
+        public static void Postfix(QuestView __instance)
         {
-            var listener = ____button.GetOrAddComponent<ButtonListener>();
-            listener.Button = ____button;
+            var listener = __instance._button.GetOrAddComponent<ButtonListener>();
+            listener.Button = __instance._button;
         }
     }
 
@@ -47,22 +48,23 @@ public static class QuestKeysPatches
         [PatchPrefix]
         public static bool Prefix(Quest quest)
         {
-            if (RecentQuestStatuses.TryGetValue(quest.Template.Id, out EQuestStatus status) && status == quest.QuestStatus)
+            MongoID questId = quest.Template.Id;
+            if (RecentQuestStatuses.TryGetValue(questId, out EQuestStatus status) && status == quest.QuestStatus)
             {
                 return false;
             }
 
             if (ItemUiContext.Instance != null)
             {
-                RecentQuestStatuses[quest.Template.Id] = quest.QuestStatus;
-                ItemUiContext.Instance.WaitSeconds(1, () => RecentQuestStatuses.Remove(quest.Template.Id));
+                RecentQuestStatuses[questId] = quest.QuestStatus;
+                ItemUiContext.Instance.WaitSeconds(1, Il2CppHelper.Once(() => RecentQuestStatuses.Remove(questId)));
             }
 
             return true;
         }
     }
 
-    private class ButtonListener : MonoBehaviour
+    public class ButtonListener(IntPtr pointer) : MonoBehaviour(pointer)
     {
         public DefaultUIButton Button { get; set; }
 
@@ -74,6 +76,7 @@ public static class QuestKeysPatches
                 Button.OnClick.Invoke();
             }
         }
-    }
 
+        public void OnDestroy() => this.LetGo();
+    }
 }

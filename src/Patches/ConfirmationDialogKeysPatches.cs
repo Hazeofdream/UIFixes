@@ -1,8 +1,9 @@
-﻿using System.Reflection;
+﻿using System;
+using System.Reflection;
 using EFT.UI;
 using EFT.UI.Ragfair;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -12,7 +13,9 @@ public static class ConfirmDialogKeysPatches
 {
     public static void Enable()
     {
-        new DialogWindowPatch().Enable();
+        new DialogWindowPatch(typeof(DialogWindow<DialogWindowContext>)).Enable();
+        new DialogWindowPatch(typeof(AcceptQuestChangeWindow)).Enable();
+        new DialogWindowPatch(typeof(PaginationWindow)).Enable();
         new ItemUiContextWindowPatch().Enable();
         new ErrorScreenPatch().Enable();
         new AddOfferPatch().Enable();
@@ -23,35 +26,33 @@ public static class ConfirmDialogKeysPatches
         new ClickOutErrorScreenPatch().Enable();
     }
 
+    private static bool AcceptKeyDown()
+    {
+        return Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space);
+    }
+
     // Close dialogs with enter/space
-    // Note that this patch generates a warning from harmony, but it appears to be ok. Not sure how else to do this.
-    public class DialogWindowPatch : ModulePatch
+    // Windows with an Update() of their own have the one from DialogWindow compiled into it, so they are patched separately
+    public class DialogWindowPatch(Type type) : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(R.DialogWindow.Type, "Update");
+            return AccessTools.DeclaredMethod(type, "Update");
         }
 
         [PatchPostfix]
-        public static void Postfix(object __instance, bool ____availableToAccept)
+        public static void Postfix(DialogWindow<DialogWindowContext> __instance)
         {
-            var instance = new R.DialogWindow(__instance);
-
             // Special case for StashSearchWindow
-            if (__instance is StashSearchWindow)
+            if (!AcceptKeyDown() || __instance is StashSearchWindow)
             {
                 return;
             }
 
-            if (!____availableToAccept)
+            // Same conditions as for the game's Y and N keys
+            if (__instance._availableToAccept && UIEventSystem.Instance.CanProcessWindowInput(__instance))
             {
-                return;
-            }
-
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
-            {
-                instance.Accept();
-                return;
+                __instance.Accept();
             }
         }
     }
@@ -65,13 +66,13 @@ public static class ConfirmDialogKeysPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(ItemUiContext __instance, SplitDialog ____splitDialog)
+        public static void Postfix(ItemUiContext __instance)
         {
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
+            if (AcceptKeyDown())
             {
-                if (____splitDialog != null && ____splitDialog.gameObject.activeSelf)
+                if (__instance._splitDialog != null && __instance._splitDialog.gameObject.activeSelf)
                 {
-                    ____splitDialog.Accept();
+                    __instance._splitDialog.Accept();
                     return;
                 }
 
@@ -89,15 +90,24 @@ public static class ConfirmDialogKeysPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ErrorScreen), nameof(ErrorScreen.Update));
+            return AccessTools.DeclaredMethod(typeof(ErrorScreen), nameof(ErrorScreen.Awake));
         }
 
         [PatchPostfix]
         public static void Postfix(ErrorScreen __instance)
         {
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
+            __instance.GetOrAddComponent<ErrorScreenKeys>();
+        }
+    }
+
+    // The error screen has no Update() to patch
+    public class ErrorScreenKeys(IntPtr pointer) : MonoBehaviour(pointer)
+    {
+        public void Update()
+        {
+            if (AcceptKeyDown())
             {
-                __instance.CloseSilent();
+                GetComponent<ErrorScreen>().CloseSilent();
             }
         }
     }
@@ -111,14 +121,15 @@ public static class ConfirmDialogKeysPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(AddOfferWindow __instance, InteractableElement ____addOfferButton)
+        public static void Postfix(AddOfferWindow __instance)
         {
-            if (!____addOfferButton.isActiveAndEnabled || !____addOfferButton.Interactable)
+            if (!AcceptKeyDown() || !__instance._addOfferButton.isActiveAndEnabled || !__instance._addOfferButton.Interactable)
             {
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space))
+            // Not if there's a dialog on top
+            if (UIEventSystem.Instance.CanProcessWindowInput(__instance))
             {
                 __instance.AddOffer();
             }
@@ -130,13 +141,14 @@ public static class ConfirmDialogKeysPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.DeclaredMethod(typeof(MessageWindow), nameof(MessageWindow.Show));
+            // MessageWindow.Show() itself is never called, only this
+            return AccessTools.DeclaredMethod(typeof(BaseMessageWindow), nameof(BaseMessageWindow.Show));
         }
 
         [PatchPostfix]
-        public static void Postfix(MessageWindow __instance)
+        public static void Postfix(BaseMessageWindow __instance)
         {
-            if (!Settings.ClickOutOfDialogs.Value)
+            if (!Settings.ClickOutOfDialogs.Value || __instance is not MessageWindow)
             {
                 return;
             }
@@ -148,8 +160,7 @@ public static class ConfirmDialogKeysPatches
             if (button != null)
             {
                 button.transition = Selectable.Transition.None;
-                button.onClick.AddListener(__instance.Close);
-                __instance.R().UI.AddDisposable(button.onClick.RemoveAllListeners);
+                __instance.UI.OnClick(button, __instance.Close);
             }
         }
     }
@@ -176,7 +187,7 @@ public static class ConfirmDialogKeysPatches
             {
                 button.transition = Selectable.Transition.None;
                 button.onClick.RemoveAllListeners(); // There's no disposable here so keeping the listener count down
-                button.onClick.AddListener(__instance.CG_Awake);
+                button.onClick.AddListener(new Action(__instance._Awake_b__11_0)); // same as _closeButton.onClick
             }
         }
     }
@@ -203,8 +214,7 @@ public static class ConfirmDialogKeysPatches
             if (button != null)
             {
                 button.transition = Selectable.Transition.None;
-                button.onClick.AddListener(__instance.Close);
-                __instance.R().UI.AddDisposable(button.onClick.RemoveAllListeners);
+                __instance.UI.OnClick(button, __instance.Close);
             }
         }
     }
@@ -231,8 +241,7 @@ public static class ConfirmDialogKeysPatches
             if (button != null)
             {
                 button.transition = Selectable.Transition.None;
-                button.onClick.AddListener(__instance.CloseSilent);
-                __instance.R().UI.AddDisposable(button.onClick.RemoveAllListeners);
+                __instance.UI.OnClick(button, __instance.CloseSilent);
             }
         }
     }

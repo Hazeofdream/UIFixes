@@ -2,8 +2,8 @@ using System.Reflection;
 using EFT;
 using EFT.InventoryLogic;
 using EFT.UI.Matchmaker;
-using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -13,7 +13,7 @@ public class FixPlayerInspectPatch : ModulePatch
 {
     protected override MethodBase GetTargetMethod()
     {
-        return AccessTools.Method(typeof(PartyInfoPanel), nameof(PartyInfoPanel.CG_method_3)); // OnViewEquipmentClick
+        return Il2CppMethods.ByNativeName(typeof(PartyInfoPanel), "<Show>g__HandleOnPlayerEquipmentClick|12_2");
     }
 
     [PatchPrefix]

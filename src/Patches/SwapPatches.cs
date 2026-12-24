@@ -10,12 +10,14 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using SPT.Reflection.Utils;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
+using SPTushonka.Reflection.Utils;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using static EFT.Player;
+using Grid = EFT.InventoryLogic.Grid;
 
 namespace UIFixes;
 
@@ -31,9 +33,8 @@ public static class SwapPatches
     private static bool InAcceptItem = false;
     private static bool CalledInAcceptItem = false;
 
-    // The most recent CheckItemFilter result - needed to differentiate "No room" from incompatible
-    private static string LastCheckItemFilterId;
-    private static bool LastCheckItemFilterResult;
+    // The target that was hidden from GridView.AcceptItem because force swap is pressed
+    private static ItemContext HiddenTarget;
 
     // The most recent GridItemView that was hovered - needed to forcibly update hover state after swap
     private static GridItemView LastHoveredGridItemView;
@@ -53,7 +54,6 @@ public static class SwapPatches
         // Grids
         new GridViewAcceptItemPatch().Enable();
         new GridViewCanAcceptSwapPatch().Enable();
-        new GridViewForceTrickTargetPatch().Enable();
 
         // Slots
         new SlotCanAcceptSwapPatch().Enable();
@@ -62,7 +62,6 @@ public static class SwapPatches
 
         new WeaponApplyPatch().Enable();
 
-        new DetectFilterForSwapPatch().Enable();
         new FixNoGridErrorPatch().Enable();
         new SwapOperationRaiseEventsPatch().Enable();
         new RememberSwapGridHoverPatch().Enable();
@@ -106,7 +105,7 @@ public static class SwapPatches
         }
 
         // Check if the source container is a non-interactable GridView. Specifically for StashSearch, but may exist in other scenarios?
-        if (SourceContainer != null && SourceContainer is GridView && new R.GridView(SourceContainer).NonInteractable)
+        if (SourceContainer is GridView { _nonInteractable: true })
         {
             return false;
         }
@@ -114,8 +113,7 @@ public static class SwapPatches
         var error = prefix ? null : operation.Error;
 
         // Since 3.9 containers and items with slots return the same "no free room" error. If the item doesn't have grids it's not a container.
-        bool isContainer = targetItem is CompoundItem compoundItem && compoundItem.Grids.Length > 0;
-        if (Settings.SwapImpossibleContainers.Value && isContainer && error is NoFreeSpaceError)
+        if (Settings.SwapImpossibleContainers.Value && error is NoFreeSpaceError && targetItem is CompoundItem container && container.Grids.Length > 0)
         {
             // Disallow in-raid, unless it's an equipment slot
             if (Plugin.InRaid() && targetItem.Parent.Container.ParentItem is not InventoryEquipment)
@@ -124,29 +122,24 @@ public static class SwapPatches
             }
 
             // Check if it isn't allowed in that container, if so try to swap
-            if (LastCheckItemFilterId == itemContext.Item.Id && !LastCheckItemFilterResult)
+            if (!container.Grids.Any(grid => grid.CheckCompatibility(itemContext.Item)))
             {
                 return true;
             }
 
             // Check if it would ever fit no matter what, if not try to swap
-            if (!CouldEverFit(itemContext, targetItem))
+            if (!CouldEverFit(itemContext, container))
             {
                 return true;
             }
         }
 
-        return error is NoPossibleActionsError or CannotApplyItemError or NoPossibleActionsError or null;
+        return error is NoPossibleActionsError or CannotApplyItemError or null;
     }
 
-    private static bool CouldEverFit(DragItemContext itemContext, Item containerItem)
+    private static bool CouldEverFit(DragItemContext itemContext, CompoundItem container)
     {
         Item item = itemContext.Item;
-        if (containerItem is not CompoundItem container)
-        {
-            return false;
-        }
-
         var size = item.CalculateCellSize();
         var rotatedSize = item.CalculateRotatedSize(itemContext.ItemRotation == ItemRotation.Horizontal ? ItemRotation.Vertical : ItemRotation.Horizontal);
 
@@ -222,21 +215,17 @@ public static class SwapPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(
-            DraggedItemView __instance,
-            IContainerView ____currentContainerUnderCursor,
-            ItemContext ____currentTargetItemContext,
-            ItemUiContext ____uiContext)
+        public static void Postfix(DraggedItemView __instance)
         {
             if (DidForceSwapChange())
             {
-                ____uiContext.CheckCompatibleItems(); // Rerun highlighting
-                if (____currentContainerUnderCursor != null)
+                __instance._uiContext.CheckCompatibleItems(); // Rerun highlighting
+                if (__instance._currentContainerUnderCursor != null)
                 {
                     // Clear tooltip since the following won't
-                    ____uiContext.Tooltip.Close();
-                    ____currentContainerUnderCursor.HighlightItemViewPosition(__instance.ItemContext, ____currentTargetItemContext, false);
-                    UpdateSwapHighlight(__instance, ____currentContainerUnderCursor, ____currentTargetItemContext);
+                    __instance._uiContext.Tooltip.Close();
+                    __instance._currentContainerUnderCursor.HighlightItemViewPosition(__instance.ItemContext, __instance._currentTargetItemContext, false);
+                    UpdateSwapHighlight(__instance, __instance._currentContainerUnderCursor, __instance._currentTargetItemContext);
                 }
             }
         }
@@ -251,18 +240,12 @@ public static class SwapPatches
 
         // Prefix so the throttling logic works
         [PatchPrefix]
-        public static void Prefix(
-            DraggedItemView __instance,
-            IContainerView containerUnderCursor,
-            ItemContext itemUnderCursor,
-            IContainerView ____currentContainerUnderCursor,
-            ItemContext ____currentTargetItemContext,
-            LocationInGrid ____currentLocationInGrid)
+        public static void Prefix(DraggedItemView __instance, IContainerView containerUnderCursor, ItemContext itemUnderCursor)
         {
             // Copy logic to avoid running unless pointer location changes
             GridView gridView = containerUnderCursor as GridView;
             LocationInGrid locationInGrid = gridView != null ? gridView.CalculateItemLocation(__instance.ItemContext) : null;
-            if (containerUnderCursor == ____currentContainerUnderCursor && itemUnderCursor == ____currentTargetItemContext && locationInGrid == ____currentLocationInGrid)
+            if (containerUnderCursor.Same(__instance._currentContainerUnderCursor) && itemUnderCursor == __instance._currentTargetItemContext && locationInGrid == __instance._currentLocationInGrid)
             {
                 return;
             }
@@ -303,7 +286,7 @@ public static class SwapPatches
         if (operation.Succeeded && operation.Value is SwapResult swapOperation)
         {
             // show blue highlight
-            color = R.GridView.SwapColor;
+            color = GridView._swapColor;
             targetItem = swapOperation.Item2; // It's not necessarily itemUnderCursor, e.g. swapping mags on a weapon
             if (swapOperation.To2 is GridItemAddress gridAddress)
             {
@@ -316,7 +299,7 @@ public static class SwapPatches
             error._grid == gridItemAddress.Grid)
         {
             // show red highlight
-            color = R.GridView.InvalidOperationColor;
+            color = GridView.InvalidOperationColor;
             targetItem = error._item;
         }
         else
@@ -377,36 +360,27 @@ public static class SwapPatches
         }
 
         [PatchPrefix]
-        public static void Prefix()
+        public static void Prefix(ref ItemContext targetItemContext)
         {
             InAcceptItem = true;
             CalledInAcceptItem = false;
-        }
+            HiddenTarget = null;
 
-        [PatchPostfix]
-        public static async void Postfix(Task __result)
-        {
-            await __result;
-            InAcceptItem = false;
-        }
-    }
-
-    // If force swap is pressed, forcing this method to return null will trick AcceptItem to not run its special handling of ammo
-    public class GridViewForceTrickTargetPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(GridView), nameof(GridView.GetTargetItem));
-        }
-
-        [PatchPostfix]
-        public static void Postfix(ref Item __result)
-        {
-            var force = IsForceSwapPressed();
-            if (InAcceptItem && force)
+            // Without a target, AcceptItem doesn't run its special handling of ammo. CanAccept gets the target back
+            if (IsForceSwapPressed())
             {
-                __result = null;
+                HiddenTarget = targetItemContext;
+                targetItemContext = null;
             }
+        }
+
+        [PatchPostfix]
+        public static async void Postfix(Il2CppSystem.Threading.Tasks.Task __result)
+        {
+            // WhenAny, because it doesn't throw if the task failed
+            await Task.WhenAny(__result.AsManaged());
+            InAcceptItem = false;
+            HiddenTarget = null;
         }
     }
 
@@ -422,7 +396,7 @@ public static class SwapPatches
         // This looks at the squares taken by the two items and sees if any are the same
         private static bool ItemsOverlap(Item itemA, ItemAddress itemAddressA, Item itemB, ItemAddress itemAddressB)
         {
-            if (itemAddressA.Container != itemAddressB.Container)
+            if (!itemAddressA.Container.Same(itemAddressB.Container))
             {
                 return false;
             }
@@ -464,15 +438,18 @@ public static class SwapPatches
         public static bool Prefix(
             GridView __instance,
             DragItemContext itemContext,
-            ItemContext targetItemContext,
+            ref ItemContext targetItemContext,
             ref OperationResult operation,
-            ref bool __result,
-            Dictionary<string, ItemView> ___ItemViews,
-            ItemController ____itemController)
+            ref bool __result)
         {
+            if (InAcceptItem)
+            {
+                targetItemContext ??= HiddenTarget;
+            }
+
             if (IsForceSwapPressed())
             {
-                __result = CanSwap(__instance, itemContext, targetItemContext, ____itemController, ref operation, ___ItemViews, true);
+                __result = CanSwap(__instance, itemContext, targetItemContext, __instance._itemController, ref operation, __instance.ItemViews, true);
                 return false;
             }
 
@@ -485,18 +462,16 @@ public static class SwapPatches
             DragItemContext itemContext,
             ItemContext targetItemContext,
             ref OperationResult operation,
-            ref bool __result,
-            Dictionary<string, ItemView> ___ItemViews,
-            ItemController ____itemController)
+            ref bool __result)
         {
             // Unsure if this runs when the prefix returns false, so only do anything if !force
-            if (!IsForceSwapPressed() && CanSwap(__instance, itemContext, targetItemContext, ____itemController, ref operation, ___ItemViews, false))
+            if (!IsForceSwapPressed() && CanSwap(__instance, itemContext, targetItemContext, __instance._itemController, ref operation, __instance.ItemViews, false))
             {
                 __result = true;
             }
         }
 
-        private static bool CanSwap(GridView gridView, DragItemContext itemContext, ItemContext targetItemContext, ItemController itemController, ref OperationResult operation, Dictionary<string, ItemView> itemViews, bool prefix)
+        private static bool CanSwap(GridView gridView, DragItemContext itemContext, ItemContext targetItemContext, ItemController itemController, ref OperationResult operation, Il2CppSystem.Collections.Generic.Dictionary<string, ItemView> itemViews, bool prefix)
         {
             // BSG's "move entire stacks" code loops inside AcceptItem - don't want this method to run on 2nd+ calls. Swap only happens
             // on the first. This still works fine with multi-select since that calls AcceptItem per item 
@@ -623,7 +598,7 @@ public static class SwapPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(SwapResult __instance, ItemController controller, CommandStatus status)
+        public static void Postfix(SwapResult __instance, IItemOwner controller, CommandStatus status)
         {
             if (status != CommandStatus.Succeed || __instance.Item == null || __instance.Item2 == null || controller is not InventoryController inventoryController)
             {
@@ -792,7 +767,7 @@ public static class SwapPatches
             }
 
             // Check if the source container is a non-interactable GridView. Specifically for StashSearch, but may exist in other scenarios?
-            if (SourceContainer != null && SourceContainer is GridView && new R.GridView(SourceContainer).NonInteractable)
+            if (SourceContainer is GridView { _nonInteractable: true })
             {
                 return;
             }
@@ -868,35 +843,21 @@ public static class SwapPatches
         }
     }
 
-    // CanApply, when dealing with containers, eventually calls down into FindPlaceForItem, which calls CheckItemFilter. For reasons,
-    // if an item fails the filters, it returns the error "no space", instead of "no action". Try to detect this in order to swap.
-    public class DetectFilterForSwapPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(ItemFilterExtension), nameof(ItemFilterExtension.CheckItemFilter));
-        }
-
-        [PatchPostfix]
-        public static void Postfix(Item item, ref bool __result)
-        {
-            LastCheckItemFilterId = item.Id;
-            LastCheckItemFilterResult = __result;
-        }
-    }
-
     // Since 3.9 EFT handles slots in addition to containers here, they get the wrong error
     public class FixNoGridErrorPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator.CG_QuickFindAppropriatePlace), nameof(ItemManipulator.CG_QuickFindAppropriatePlace.method_1));
+            return Il2CppMethods.ByNativeName(typeof(ItemManipulator.__c__DisplayClass27_0), "<QuickFindAppropriatePlace>g__CheckContainers|1");
         }
 
         [PatchPostfix]
-        public static void Postfix(ItemManipulator.CG_QuickFindAppropriatePlace __instance, IEnumerable<IContainer> containersToPut, ref OperationResult<IItemOperationResult> __result)
+        public static void Postfix(
+            ItemManipulator.__c__DisplayClass27_0 __instance,
+            Il2CppSystem.Collections.Generic.IEnumerable<IContainer> containersToPut,
+            ref OperationResult<IItemOperationResult> __result)
         {
-            if (!containersToPut.Any(c => c is Grid) && __result.Error == __instance.noSpaceError)
+            if (__result.Error is NoFreeSpaceError error && error == __instance.noSpaceError && !containersToPut.Any(c => c is Grid))
             {
                 __result = new(__instance.noActionsError);
             }
@@ -979,41 +940,26 @@ public static class SwapPatches
             return AccessTools.Method(typeof(FirearmController.AddModOperation), nameof(FirearmController.AddModOperation.OnModChanged));
         }
 
+        // The game doesn't check the callback for null
+        private static readonly Callback DoNothing = new Action<IResult>(_ => { });
+
         // This is the state machine's "adding mod" state
         // Unpatched, it fires off the success callback before returning to ready state
         // Patched to not be that stupid
         [PatchPrefix]
-        public static bool Prefix(FirearmController.AddModOperation __instance)
+        public static void Prefix(FirearmController.AddModOperation __instance, ref Callback __state)
         {
-            if (__instance._onModChanged)
+            if (!__instance._onModChanged)
             {
-                return false;
+                __state = __instance._callback;
+                __instance._callback = DoNothing;
             }
-            __instance._onModChanged = true;
-            __instance.FirearmsAnimator.SetupMod(false);
-            GameObject gameObject = Singleton<ObjectsFactory>.Instance.CreateItem(__instance._item, true);
-            __instance.Firearms.SetupMod(__instance._slot, gameObject);
-            __instance.FirearmsAnimator.Fold(__instance.Weapon.Folded);
-            __instance.State = Player.EOperationState.Finished;
+        }
 
-            // Begin change (moved from bottom)
-            __instance.Controller.InitiateOperation<FirearmController.Idling>().Start(null);
-            __instance.CheckUnderbarrelMode(gameObject);
-            // End change
-
-            __instance._callback.Succeed();
-
-            __instance.Player.BodyAnimatorCommon.SetFloat(PlayerAnimator.WEAPON_SIZE_MODIFIER_PARAM_HASH, __instance.Weapon.CalculateCellSize().X);
-            __instance.Player.UpdateFirstPersonGrip(GripPose.EGripType.Common, __instance.Controller.HandsHierarchy);
-
-            if (__instance._item is Mod mod && mod.HasLightComponent)
-            {
-                __instance.Player.SendWeaponLightPacket();
-            }
-
-            __instance.Controller.WeaponModified();
-
-            return false;
+        [PatchPostfix]
+        public static void Postfix(Callback __state)
+        {
+            __state?.Succeed();
         }
     }
 }

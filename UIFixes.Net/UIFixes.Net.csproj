@@ -1,20 +1,23 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Fika packet types. A separate assembly, so the plugin itself loads without Fika. -->
 
   <Import Project="..\Shared.props" />
 
   <PropertyGroup>
-    <TargetFramework>netstandard2.1</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>Tyfon.UIFixes.Net</AssemblyName>
-    <SPTModType>Client</SPTModType>
+    <RootNamespace>UIFixes.Net</RootNamespace>
     <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <DebugType>none</DebugType>
     <Configurations>Debug;Release</Configurations>
   </PropertyGroup>
 
   <ItemGroup>
-    <Reference Include="Fika.Core">
-      <HintPath>$(FikaPath)\Fika.Core.dll</HintPath>
-    </Reference>
+    <Reference Include="$(FikaDir)\Fika.Core.dll" Private="false" />
   </ItemGroup>
 
 </Project>

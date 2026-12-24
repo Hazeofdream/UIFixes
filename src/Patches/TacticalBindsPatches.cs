@@ -1,13 +1,13 @@
 using System.Collections.Generic;
 using System.Reflection;
-using System.Threading.Tasks;
 using Comfort.Common;
 using EFT;
 using EFT.InputSystem;
 using EFT.InventoryLogic;
 using EFT.Settings;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace UIFixes;
@@ -83,7 +83,7 @@ public static class TacticalBindsPatches
             if (lightComponent != null)
             {
                 ToggleLight(__instance, boundItem, lightComponent);
-                callback(null);
+                callback?.Invoke(null);
                 return false;
             }
 
@@ -98,7 +98,7 @@ public static class TacticalBindsPatches
                         nightVisionComponent.Togglable.Set(!nightVisionComponent.Togglable.On, true, false));
                 }
 
-                callback(null);
+                callback?.Invoke(null);
                 return false;
             }
 
@@ -128,7 +128,7 @@ public static class TacticalBindsPatches
                 player.HandsController is Player.FirearmController firearmController &&
                 firearmController.Item == weapon)
             {
-                firearmController.SetLightsState([lightState], false);
+                firearmController.SetLightsState(new[] { lightState }, false);
             }
 
             if (rootItem is Headwear helmet &&
@@ -145,13 +145,13 @@ public static class TacticalBindsPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(MainMenuShowOperation), nameof(MainMenuShowOperation.Init));
+            return AccessTools.Method(typeof(MainMenuShowOperation), nameof(MainMenuShowOperation.PrepareProfile));
         }
 
         [PatchPostfix]
-        public static async void Postfix(MainMenuShowOperation __instance, Task __result)
+        public static async void Postfix(MainMenuShowOperation __instance, Il2CppSystem.Threading.Tasks.Task __result)
         {
-            await __result;
+            await __result.AsManaged();
 
             for (EBoundItem index = EBoundItem.Item4; index <= EBoundItem.Item10; index++)
             {

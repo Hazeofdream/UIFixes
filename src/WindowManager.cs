@@ -1,27 +1,33 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
+using Il2CppInterop.Runtime;
 using UnityEngine;
 
 namespace UIFixes;
 
-public class WindowManager : MonoBehaviour
+public class WindowManager(IntPtr pointer) : MonoBehaviour(pointer)
 {
-    private class OpenWindow(UIInputNode window, MongoID itemId, Type windowType)
+    private static readonly Il2CppSystem.Type InfoWindowType = Il2CppType.Of<InfoWindow>();
+    private static readonly Il2CppSystem.Type GridWindowType = Il2CppType.Of<GridWindow>();
+
+    private class OpenWindow(UIInputNode window, string itemId, Il2CppSystem.Type windowType)
     {
         public UIInputNode Window { get; set; } = window;
-        public MongoID ItemId { get; set; } = itemId;
-        public Type WindowType { get; set; } = windowType;
+        public string ItemId { get; set; } = itemId;
+        public Il2CppSystem.Type WindowType { get; set; } = windowType;
         public Vector2 Position { get; set; }
     }
 
     private readonly HashSet<OpenWindow> _openWindows = [];
 
-    private readonly Dictionary<MongoID, Vector2> _inspectWindowPositions = [];
-    private readonly Dictionary<MongoID, Vector2> _gridWindowPositions = [];
+    private readonly Dictionary<string, Vector2> _inspectWindowPositions = [];
+    private readonly Dictionary<string, Vector2> _gridWindowPositions = [];
+
+    // Windows that close along with the screen still count as open
+    public static bool ClosingAllWindows = false;
 
     public static WindowManager Instance
     {
@@ -38,39 +44,45 @@ public class WindowManager : MonoBehaviour
 
     public void OnOpen(ItemUiContext.WindowData windowData)
     {
-        if (windowData.WindowType != typeof(InfoWindow) && windowData.WindowType != typeof(GridWindow))
+        if (windowData.WindowType != InfoWindowType && windowData.WindowType != GridWindowType)
         {
             return;
         }
 
         var openWindow = _openWindows.FirstOrDefault(w => w.ItemId == windowData.Item.Id && w.WindowType == windowData.WindowType);
-        if (openWindow != null)
-        {
-            openWindow.Window = windowData.Window;
-        }
-        else
+        if (openWindow == null)
         {
             openWindow = new OpenWindow(windowData.Window, windowData.Item.Id, windowData.WindowType);
             _openWindows.Add(openWindow);
+            CloseWithWindow(openWindow, windowData.WindowContext);
+        }
+        else if (openWindow.Window != windowData.Window)
+        {
+            openWindow.Window = windowData.Window;
+            CloseWithWindow(openWindow, windowData.WindowContext);
         }
 
-        if ((openWindow.WindowType == typeof(InfoWindow) && _inspectWindowPositions.TryGetValue(openWindow.ItemId, out Vector2 position)) ||
-            (openWindow.WindowType == typeof(GridWindow) && _gridWindowPositions.TryGetValue(openWindow.ItemId, out position)))
+        if ((openWindow.WindowType == InfoWindowType && _inspectWindowPositions.TryGetValue(openWindow.ItemId, out Vector2 position)) ||
+            (openWindow.WindowType == GridWindowType && _gridWindowPositions.TryGetValue(openWindow.ItemId, out position)))
         {
             openWindow.Window.RectTransform.anchoredPosition = position;
         }
     }
 
-    public void OnClose(Window<WindowContext> window)
+    private void CloseWithWindow(OpenWindow openWindow, WindowContext windowContext)
     {
-        var openWindow = _openWindows.FirstOrDefault(w => w.Window == window);
-        if (openWindow == null)
+        var window = openWindow.Window;
+        windowContext.add_OnClose(Il2CppHelper.Once(() =>
         {
-            return;
-        }
+            // The same item may have a new window by now
+            if (ClosingAllWindows || openWindow.Window != window)
+            {
+                return;
+            }
 
-        SaveItemWindowPosition(openWindow);
-        _openWindows.Remove(openWindow);
+            SaveItemWindowPosition(openWindow);
+            _openWindows.Remove(openWindow);
+        }));
     }
 
     public void SaveWindows()
@@ -96,7 +108,7 @@ public class WindowManager : MonoBehaviour
         }
 
         var position = openWindow.Window.RectTransform.anchoredPosition;
-        if (openWindow.WindowType == typeof(InfoWindow))
+        if (openWindow.WindowType == InfoWindowType)
         {
             if (Settings.PerItemInspectPositions.Value)
             {
@@ -107,7 +119,7 @@ public class WindowManager : MonoBehaviour
                 _inspectWindowPositions.Remove(openWindow.ItemId);
             }
         }
-        else if (openWindow.WindowType == typeof(GridWindow))
+        else if (openWindow.WindowType == GridWindowType)
         {
             if (Settings.PerItemContainerPositions.Value)
             {
@@ -122,7 +134,7 @@ public class WindowManager : MonoBehaviour
 
     public void RestoreWindows(ItemContext baseContext)
     {
-        var allItems = ItemUiContext.Instance.R().Inventory.GetPlayerItems();
+        var allItems = ItemUiContext.Instance._inventory.GetPlayerItems().ToArray();
         foreach (var openWindow in _openWindows.ToArray()) // copy since I might modify original
         {
             openWindow.Window = null; // Clear this so no old references
@@ -137,11 +149,11 @@ public class WindowManager : MonoBehaviour
             }
 
             using var itemContext = baseContext.CreateChild(item);
-            if (openWindow.WindowType == typeof(InfoWindow) && Settings.SaveOpenInspectWindows.Value)
+            if (openWindow.WindowType == InfoWindowType && Settings.SaveOpenInspectWindows.Value)
             {
                 ItemUiContext.Instance.Inspect(itemContext, null);
             }
-            else if (openWindow.WindowType == typeof(GridWindow) && Settings.SaveOpenContainerWindows.Value && item is CompoundItem compoundItem)
+            else if (openWindow.WindowType == GridWindowType && Settings.SaveOpenContainerWindows.Value && item is CompoundItem compoundItem)
             {
                 ItemUiContext.Instance.OpenItem(compoundItem, itemContext);
             }

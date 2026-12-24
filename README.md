@@ -6,6 +6,15 @@ _Tarkov is full of annoyances, but we can fix them! Sometimes._
 
 ✨ Recently added
 
+## Installation
+
+Requires SPT 5.0. Extract `Tyfon.UIFixes.zip` into your SPT folder. It contains:
+
+- `BepInEx/plugins/Tyfon.UIFixes/` - the client mod
+- `SPT_Runtime/user/mods/Tyfon.UIFixes.Server/` - the server mod
+
+Versions for SPT 4.x do not work on SPT 5.0. If you copied one over, delete `Tyfon.UIFixes.dll` and `Tyfon.UIFixes.Net.dll` from `BepInEx/plugins` itself.
+
 ## Added features
 
 New UI features enabled by this mod
@@ -30,7 +39,7 @@ Existing SPT features made better
 #### Inventory
 
 - Modify equipped weapons
-- Rebind Home/End, PageUp/PageDown to work like you would expect
+- Home/End, PageUp/PageDown also work in the hideout and the task list
 - Customizable mouse scrolling speed
 - Moving stacks into containers always moves entire stack
 - Items made stackable by other mods follow normal stacking behavior
@@ -61,10 +70,9 @@ Existing SPT features made better
 
 #### Traders
 
-- Autoswitch between buy and sell when you click trader items or control-click your own items
 - Autoselect quest items when turning in
 - Repair window remembers last used repairer, and actually updates the repair amount when you switch repairers
-- More icons on trader avatars - when their only new quests are operational (dailies/weeklies) and when you have items you could turn in
+- More icons on trader avatars - when their only new quests are operational (dailies/weeklies)
 - Trader window remembers which tab you had open, and can optionally remember which trader you last looked at even when you completely close the trading screen
 
 #### Flea market
@@ -97,7 +105,6 @@ Existing SPT features made better
 - Reloading will swap magazines in-place, instead of dropping them on the ground when there's no room
 - Grenade (✨ and consumable) quickbinds will transfer to the next grenade of the same type after throwing
 - ✨ Queued input
-    - Holding sprint before forward will work (you will sprint)
     - Holding certain actions (aim, reload, hold breath) during some other action will cause you to immediately do it when the current action is complete
 
 #### Mail
@@ -123,15 +130,9 @@ Fixing bugs that BSG won't or can't
 - Fix windows appearing partially offscreen
 - Fix modding/preset UI breaking when you click not allowed (red outlined) items
 - Fix trader items not showing "Compatible with Available" with your items
-- Fix selected barter items not being highlighted correctly
 - ✨ Disassemble weapon actually works
 - ✨ Debounce duplicate quest notifications and their ear-splitting sounds
-- ✨ Fix Revolvers/Multibarrel guns not handling most ammo interactions
 - ✨ Block alphanumeric keybinds when you're typing in a textbox
-
-#### Weapon Modding
-
-- ✨ Fix Edit Build -> Assemble not handling duplicate mods or putting mods in the wrong slot
 
 #### Hideout
 
@@ -142,7 +143,6 @@ Fixing bugs that BSG won't or can't
 - Remove the unimplemented door actions like "Bang & clear" that are never going to happen
 - Fix the keybind for weapons always showing up as 1, 2, and 3. Now shows your actual keybind like every other slot
 - Fix issue where clicking the eye at the wrong time during raid load would break your equipment UI for the rest of the raid
-- Fix not being able to pay the BTR man with money from your backpack or secure container if you happened to be carrying grenades
 - ✨ Fix not putting your compass away when swapping weapons
 
 #### Mail

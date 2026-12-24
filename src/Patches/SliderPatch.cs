@@ -1,7 +1,8 @@
+using System;
 using System.Reflection;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -45,7 +46,7 @@ public static class SliderPatches
         }
     }
 
-    public class SliderMouseListener : MonoBehaviour
+    public class SliderMouseListener(IntPtr pointer) : MonoBehaviour(pointer)
     {
         private Slider _slider;
 
@@ -71,5 +72,7 @@ public static class SliderPatches
                 _slider.value = Mathf.Max(_slider.value - 1, _slider.minValue);
             }
         }
+
+        public void OnDestroy() => this.LetGo();
     }
 }

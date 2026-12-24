@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace UIFixes;
 
-public class SearchKeyListener : MonoBehaviour
+public class SearchKeyListener(IntPtr pointer) : MonoBehaviour(pointer)
 {
     private Action _onSearch;
 
@@ -31,5 +31,11 @@ public class SearchKeyListener : MonoBehaviour
                 }
             }
         }
+    }
+
+    public void OnDestroy()
+    {
+        _onSearch = null;
+        this.LetGo();
     }
 }

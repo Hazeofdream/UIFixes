@@ -5,14 +5,19 @@ using System.Threading.Tasks;
 using Comfort.Common;
 using EFT.InventoryLogic;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
+
+// The game has a class of this name
+using TaskCompletionSource = System.Threading.Tasks.TaskCompletionSource;
 
 // A watcher simply watches for the next ItemController.RunNetworkTransaction and resolves its task when 
 // that method completes by calling its callback.
 // This class also manages the watchers, ensuring they are called in reverse order (LIFO).
 // To use simply call NetworkTransactionWatch.WatchNext()
+// GridView.AcceptItem has its own copy of RunNetworkTransaction compiled in, which isn't seen here. It doesn't need to be,
+// its task only completes after the transaction does
 public class NetworkTransactionWatcher : IDisposable
 {
     private static readonly Stack<NetworkTransactionWatcher> Watchers = [];
@@ -39,7 +44,7 @@ public class NetworkTransactionWatcher : IDisposable
     protected void Watch(ref Callback callback)
     {
         _innerCallback = callback;
-        callback = Callback;
+        callback = new Action<IResult>(OnComplete);
         _started = true;
     }
 
@@ -65,11 +70,15 @@ public class NetworkTransactionWatcher : IDisposable
         _source.TrySetCanceled();
     }
 
-    private void Callback(IResult result)
+    private void OnComplete(IResult result)
     {
+        // The game never lets go of a delegate it was given, so don't hold on to the original
+        Callback innerCallback = _innerCallback;
+        _innerCallback = null;
+
         try
         {
-            _innerCallback?.Invoke(result);
+            innerCallback?.Invoke(result);
         }
         catch
         {
@@ -77,14 +86,17 @@ public class NetworkTransactionWatcher : IDisposable
             throw;
         }
 
-        _source.TryComplete();
+        _source.TrySetResult();
     }
 
     public class NetworkTransactionPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
+            // GridView has its own copy, but never runs one of the operations being watched
+#pragma warning disable SPT0002
             return AccessTools.Method(typeof(ItemController), nameof(ItemController.RunNetworkTransaction));
+#pragma warning restore SPT0002
         }
 
         [PatchPrefix]

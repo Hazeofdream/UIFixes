@@ -3,7 +3,7 @@ using Comfort.Common;
 using EFT;
 using EFT.InputSystem;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -13,9 +13,6 @@ public static class QueueInputPatches
     {
         new AimPatch().Enable();
         new ReloadPatch().Enable();
-
-        new SprintPatch().Enable();
-        new PreSprintPatch().Enable();
 
         new BreathPatch().Enable();
 
@@ -32,13 +29,13 @@ public static class QueueInputPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(Player.FirearmController __instance, bool value, Player ____player)
+        public static void Postfix(Player.FirearmController __instance, bool value)
         {
             var firearmController = __instance;
-            if (firearmController == null && ____player != null)
+            if (firearmController == null && __instance._player != null)
             {
                 // At certain times during weapon switch, the old firearm controller has been destroyed but is still hooked up, grab the new one
-                firearmController = ____player.HandsController as Player.FirearmController;
+                firearmController = __instance._player.HandsController as Player.FirearmController;
             }
 
             if (!Settings.QueueHeldInputs.Value || InAttempt || firearmController == null)
@@ -49,12 +46,12 @@ public static class QueueInputPatches
             InputRepeater repeater;
             if (value && !firearmController.IsAiming)
             {
-                repeater = ____player.GetOrAddComponent<InputRepeater>();
+                repeater = __instance._player.GetOrAddComponent<InputRepeater>();
                 repeater.BeginTrying(EGameKey.Aim, () =>
                 {
                     if (firearmController == null)
                     {
-                        firearmController = ____player.HandsController as Player.FirearmController;
+                        firearmController = __instance._player.HandsController as Player.FirearmController;
                         if (firearmController == null)
                         {
                             return true;
@@ -70,7 +67,7 @@ public static class QueueInputPatches
             }
             else if (!value)
             {
-                repeater = ____player.GetComponent<InputRepeater>();
+                repeater = __instance._player.GetComponent<InputRepeater>();
                 if (repeater != null)
                 {
                     repeater.StopTrying();
@@ -161,74 +158,13 @@ public static class QueueInputPatches
         }
     }
 
-    // Replaces Player.ToggleSprint in order to not pass true (isToggle) to EnableSprint()
-    // BSG literally wrote the code that allows you to press sprint before you start running, then made that code
-    // unreachable because the sprint command is *always* a toggle.
-    public class SprintPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(Player), nameof(Player.ToggleSprint));
-        }
-
-        [PatchPrefix]
-        public static bool Prefix(Player __instance)
-        {
-            if (!Settings.QueueHeldInputs.Value)
-            {
-                return true;
-            }
-
-            bool enable = !__instance.Physical.Sprinting;
-            __instance.CurrentManagedState.EnableSprint(enable, false);
-
-            return false;
-        }
-    }
-
-    // Replaces the first half of this method to avoid the call to EnableSprint(false). This is literally the ramp up to sprint, 
-    // but if you aren't going fast enough they just kill the sprint. Why!?
-    public class PreSprintPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.DeclaredMethod(typeof(MovementContext), nameof(MovementContext.PreSprintAcceleration));
-        }
-
-        [PatchPrefix]
-        public static bool Prefix(MovementContext __instance, Player ____player)
-        {
-            if (!Settings.QueueHeldInputs.Value)
-            {
-                return true;
-            }
-
-            if (____player.UsedSimplifiedSkeleton)
-            {
-                return false;
-            }
-
-            if (__instance.MovementDirection.y < 0.1f)
-            {
-                //__instance.EnableSprint(false); // Why, BSG? It's literally called PreSprintAcceleration, give the guy a chance to get up to speed!
-                return false;
-            }
-
-            // The rest of the function is fine
-            return true;
-        }
-    }
-
     // Moving while aimed down sights releases hold breath, this patch lets the player enter
     // the hold-breath state when the key is held after moving.
     public class BreathPatch : ModulePatch
     {
-        private static readonly AccessTools.FieldRef<MovementContext, Player> PlayerField =
-            AccessTools.FieldRefAccess<MovementContext, Player>("_player");
-
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(IdlePlayerState), nameof(IdlePlayerState.Enter));
+            return AccessTools.DeclaredMethod(typeof(IdlePlayerState), nameof(IdlePlayerState.Enter));
         }
 
         [PatchPostfix]
@@ -239,8 +175,8 @@ public static class QueueInputPatches
                 return;
             }
 
-            var player = PlayerField(__instance.MovementContext);
-            if (!player.IsYourPlayer || !player.HandsController.IsAiming)
+            var player = __instance.MovementContext._player;
+            if (!player.IsYourPlayer || player.HandsController is not { IsAiming: true })
             {
                 return;
             }
@@ -258,7 +194,7 @@ public static class QueueInputPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(InputPreset), nameof(InputPreset.UpdateBindings));
+            return AccessTools.DeclaredMethod(typeof(InputPreset), nameof(InputPreset.UpdateBindings));
         }
 
         [PatchPostfix]

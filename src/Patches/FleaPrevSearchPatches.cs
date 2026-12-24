@@ -1,5 +1,4 @@
 ﻿using System;
-using System.CodeDom;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -9,7 +8,8 @@ using EFT.UI;
 using EFT.UI.Ragfair;
 using EFT.UI.Utilities.LightScroller;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -46,8 +46,12 @@ public static class FleaPrevSearchPatches
         });
     }
 
-    public class PreviousFilterButton : MonoBehaviour
+    public class PreviousFilterButton(IntPtr pointer) : MonoBehaviour(pointer)
     {
+        // Static, because the game never lets go of a delegate, or of the button if it had one of its own
+        private static readonly Action<RagFair.ESetFilterSource, bool, bool> FilterRuleChanged =
+            (_, _, _) => Instance?.OnFilterRuleChanged();
+
         private RagFair _ragfair;
         private RagfairScreen _ragfairScreen;
         private DefaultUIButton _button;
@@ -64,7 +68,17 @@ public static class FleaPrevSearchPatches
             _layoutElement = GetComponent<LayoutElement>();
 
             _button.OnClick.RemoveAllListeners();
-            _button.OnClick.AddListener(OnClick);
+            _button.OnClick.AddListener(new Action(() => Instance?.OnClick()));
+        }
+
+        public void OnDestroy()
+        {
+            if (ReferenceEquals(Instance, this))
+            {
+                Instance = null;
+            }
+
+            this.LetGo();
         }
 
         public void Show(RagfairScreen ragfairScreen, RagFair ragfair)
@@ -86,7 +100,7 @@ public static class FleaPrevSearchPatches
             // Load what they're searching now, which may or may not be the same as the default
             OnFilterRuleChanged();
 
-            ragfair.OnFilterRuleChanged += OnFilterRuleChanged;
+            ragfair.OnFilterRuleChanged += FilterRuleChanged;
 
             if (History.Count < 2)
             {
@@ -98,14 +112,14 @@ public static class FleaPrevSearchPatches
 
         public void Close()
         {
-            _ragfair.OnFilterRuleChanged -= OnFilterRuleChanged;
+            _ragfair.OnFilterRuleChanged -= FilterRuleChanged;
             _ragfair = null;
             _ragfairScreen = null;
         }
 
         public void OnOffersLoaded(OfferViewList offerViewList)
         {
-            if (!String.IsNullOrEmpty(DelayedHandbookId))
+            if (!string.IsNullOrEmpty(DelayedHandbookId))
             {
                 // Super important to clear DelayedHandbookId *before* calling HandbookNodeIdChangedHandler, or infinite loops can occur!
                 string newHandbookId = DelayedHandbookId;
@@ -133,14 +147,14 @@ public static class FleaPrevSearchPatches
             HistoryEntry previousEntry = History.Peek();
 
             // Manually update parts of the UI because BSG sucks
-            UpdateColumnHeaders(_ragfairScreen.R().OfferViewList._filtersPanel, previousEntry.FilterRule.SortType, previousEntry.FilterRule.SortDirection);
+            UpdateColumnHeaders(_ragfairScreen._selectedTab._filtersPanel, previousEntry.FilterRule.SortType, previousEntry.FilterRule.SortDirection);
 
             _goingBack = true;
             ApplyFullFilter(previousEntry.FilterRule);
             _goingBack = false;
         }
 
-        private void OnFilterRuleChanged(RagFair.ESetFilterSource source = 0, bool clear = false, bool updateCategories = false)
+        private void OnFilterRuleChanged()
         {
             if (_goingBack || !string.IsNullOrEmpty(DelayedHandbookId) || _ragfair.FilterRule.ViewListType != EViewListType.AllOffers)
             {
@@ -164,7 +178,7 @@ public static class FleaPrevSearchPatches
                 }
                 else
                 {
-                    LightScroller scroller = _ragfairScreen.R().OfferViewList._scroller;
+                    LightScroller scroller = _ragfairScreen._selectedTab._scroller;
                     current.ScrollPosition = scroller.NormalizedScrollPosition;
                 }
             }
@@ -202,23 +216,23 @@ public static class FleaPrevSearchPatches
 
             // This part was tricky to figure out. Adding OR removing any of these ID filters will clear the others, so you can only do one of them.
             // When going to a state with no id filter, you MUST remove something (or all to be safe)
-            if (!filterRule.FilterSearchId.IsNullOrEmpty())
+            if (!string.IsNullOrEmpty(filterRule.FilterSearchId))
             {
                 searches.Add(new(EFilterType.FilterSearch, filterRule.FilterSearchId, true));
             }
-            else if (!filterRule.NeededSearchId.IsNullOrEmpty())
+            else if (!string.IsNullOrEmpty(filterRule.NeededSearchId))
             {
                 searches.Add(new(EFilterType.NeededSearch, filterRule.NeededSearchId, true));
             }
-            else if (!filterRule.LinkedSearchId.IsNullOrEmpty())
+            else if (!string.IsNullOrEmpty(filterRule.LinkedSearchId))
             {
                 searches.Add(new(EFilterType.LinkedSearch, filterRule.LinkedSearchId, true));
             }
             else
             {
-                searches.Add(new(EFilterType.FilterSearch, String.Empty, false));
-                searches.Add(new(EFilterType.NeededSearch, String.Empty, false));
-                searches.Add(new(EFilterType.LinkedSearch, String.Empty, false));
+                searches.Add(new(EFilterType.FilterSearch, string.Empty, false));
+                searches.Add(new(EFilterType.NeededSearch, string.Empty, false));
+                searches.Add(new(EFilterType.LinkedSearch, string.Empty, false));
             }
 
             searches.Add(new(EFilterType.Currency, filterRule.CurrencyType, filterRule.CurrencyType != 0));
@@ -233,7 +247,7 @@ public static class FleaPrevSearchPatches
             searches.Add(new(EFilterType.OfferOwnerType, filterRule.OfferOwnerType, filterRule.OfferOwnerType != 0));
             searches.Add(new(EFilterType.OnlyFunctional, filterRule.OnlyFunctional ? 1 : 0, filterRule.OnlyFunctional));
 
-            _ragfair.SetSearches(filterRule.ViewListType, [.. searches], false, out FilterRule newRule);
+            _ragfair.SetSearches(filterRule.ViewListType, searches.ToArray(), false, out FilterRule newRule);
 
             // These properties don't consistute a new search, so much as a different view of the same search
             newRule.Page = filterRule.Page;
@@ -265,7 +279,7 @@ public static class FleaPrevSearchPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(RagfairScreen), nameof(RagfairScreen.Show));
+            return AccessTools.DeclaredMethod(typeof(RagfairScreen), nameof(RagfairScreen.Show));
         }
 
         [PatchPrefix]
@@ -301,7 +315,7 @@ public static class FleaPrevSearchPatches
             }
 
             __state.Show(__instance, session.RagFair);
-            __instance.R().UI.AddDisposable(__state.Close);
+            __instance.UI.OnDispose(__state.Close);
 
             // Resize the Add Offer button to use less extra space
             var addOfferLayout = __instance._addOfferButton.GetComponent<LayoutElement>();
@@ -344,9 +358,9 @@ public static class FleaPrevSearchPatches
 
         // The first thing this method does is set scrollposition to 0, so grab it first
         [PatchPrefix]
-        public static void Prefix(LightScroller ____scroller)
+        public static void Prefix(OfferViewList __instance)
         {
-            PossibleScrollPosition = ____scroller.NormalizedScrollPosition;
+            PossibleScrollPosition = __instance._scroller.NormalizedScrollPosition;
         }
 
         [PatchPostfix]
@@ -360,15 +374,16 @@ public static class FleaPrevSearchPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(OfferViewList), nameof(OfferViewList.GetOffers), [typeof(bool), typeof(Action)]);
+            return AccessTools.Method(typeof(OfferViewList), nameof(OfferViewList.GetOffers), [typeof(bool), typeof(Il2CppSystem.Action)]);
         }
 
         [PatchPostfix]
-        public static async void Postfix(OfferViewList __instance, Task __result, EViewListType ____viewListType, BrowseCategoriesPanel ____browseCategoriesPanel)
+        public static async void Postfix(OfferViewList __instance, Il2CppSystem.Threading.Tasks.Task __result)
         {
-            await __result;
+            // WhenAny, because it doesn't throw if the task failed
+            await Task.WhenAny(__result.AsManaged());
 
-            if (____viewListType != EViewListType.AllOffers)
+            if (__instance._viewListType != EViewListType.AllOffers)
             {
                 return;
             }
@@ -380,7 +395,7 @@ public static class FleaPrevSearchPatches
 
             if (Settings.AutoExpandCategories.Value)
             {
-                ____browseCategoriesPanel.AutoExpandCategories();
+                __instance._browseCategoriesPanel.AutoExpandCategories();
             }
         }
     }

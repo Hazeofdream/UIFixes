@@ -1,73 +1,48 @@
-﻿using System;
+﻿using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading.Tasks;
 using EFT.Builds;
 using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using SPT.Reflection.Utils;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace UIFixes;
 
 public static class LoadMultipleMagazinesPatches
 {
-    private static ItemFilter[] CombinedFilters;
-
     public static void Enable()
     {
-        new FindCompatibleAmmoPatch().Enable();
-        new CheckItemFilterPatch().Enable();
+        new CompatibleAmmoPatch().Enable();
         new LoadAmmoPatch().Enable();
         new FilterMagPresetsPatch().Enable();
         new LoadPresetPatch().Enable();
     }
 
-    public class FindCompatibleAmmoPatch : ModulePatch
+    private static IEnumerable<Magazine> SelectedMagazines()
+    {
+        return MultiSelect.SortedItemContexts().Select(itemContext => itemContext.Item).OfType<Magazine>();
+    }
+
+    // The check that ItemUiContext.FindCompatibleAmmo(Magazine) runs on every round. That method itself is inlined.
+    public class CompatibleAmmoPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemUiContext), nameof(ItemUiContext.FindCompatibleAmmo));
-        }
-
-        [PatchPrefix]
-        public static void Prefix()
-        {
-            if (MultiSelect.Active)
-            {
-                CombinedFilters = MultiSelect.SortedItemContexts()
-                    .Select(itemContext => itemContext.Item)
-                    .OfType<Magazine>()
-                    .SelectMany(mag => mag.Cartridges.Filters)
-                    .ToArray();
-            }
+            return AccessTools.DeclaredMethod(
+                typeof(ItemUiContext.__c__DisplayClass11_0),
+                nameof(ItemUiContext.__c__DisplayClass11_0._FindCompatibleAmmo_b__0));
         }
 
         [PatchPostfix]
-        public static void Postfix()
+        public static void Postfix(Ammo ammo, ref bool __result)
         {
-            CombinedFilters = null;
-        }
-    }
-
-    public class CheckItemFilterPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(ItemFilterExtension), nameof(ItemFilterExtension.CheckItemFilter));
-        }
-
-        [PatchPrefix]
-        public static void Prefix(ref ItemFilter[] filters)
-        {
-            if (CombinedFilters == null)
+            if (!__result && MultiSelect.Active)
             {
-                return;
+                __result = SelectedMagazines().Any(magazine => magazine.CheckCompatibility(ammo));
             }
-
-            filters = CombinedFilters;
         }
     }
 
@@ -75,46 +50,48 @@ public static class LoadMultipleMagazinesPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(LoadMagContextInteractions), nameof(LoadMagContextInteractions.LoadAmmo));
+            return AccessTools.DeclaredMethod(typeof(LoadMagContextInteractions), nameof(LoadMagContextInteractions.Load));
         }
 
         [PatchPrefix]
-        public static bool Prefix(LoadMagContextInteractions __instance, string ammoTemplateId, ref Task __result)
+        public static bool Prefix(LoadMagContextInteractions __instance, string ammoTemplateId, ref Il2CppSystem.Threading.Tasks.Task __result)
         {
             if (!MultiSelect.Active)
             {
                 return true;
             }
 
-            __result = MultiSelect.LoadAmmoAll(__instance.UIContext, ammoTemplateId, false);
+            __result = MultiSelect.LoadAmmoAll(__instance.UIContext, ammoTemplateId, false).ToIl2Cpp();
             return false;
         }
     }
 
     public class FilterMagPresetsPatch : ModulePatch
     {
+        private static bool InPatch = false;
+
         protected override MethodBase GetTargetMethod()
         {
             return AccessTools.Method(typeof(MagPresetContextInteractions), nameof(MagPresetContextInteractions.IsPresetCompatible));
         }
 
-        [PatchPrefix]
-        public static void Prefix()
-        {
-            if (MultiSelect.Active)
-            {
-                CombinedFilters = MultiSelect.SortedItemContexts()
-                    .Select(itemContext => itemContext.Item)
-                    .OfType<Magazine>()
-                    .SelectMany(mag => mag.Cartridges.Filters)
-                    .ToArray();
-            }
-        }
-
         [PatchPostfix]
-        public static void Postfix()
+        public static void Postfix(MagPresetContextInteractions __instance, MagPreset preset, ref bool __result)
         {
-            CombinedFilters = null;
+            if (__result || InPatch || !MultiSelect.Active)
+            {
+                return;
+            }
+
+            InPatch = true;
+            try
+            {
+                __result = SelectedMagazines().Any(magazine => __instance.IsPresetCompatible(preset, magazine));
+            }
+            finally
+            {
+                InPatch = false;
+            }
         }
     }
 
@@ -133,14 +110,13 @@ public static class LoadMultipleMagazinesPatches
                 return true;
             }
 
-            if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+            // The game opens the preset window instead
+            if (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
             {
                 return true;
             }
 
-            var magazines = MultiSelect.SortedItemContexts().Select(itemContext => itemContext.Item).OfType<Magazine>();
-            __instance._uiContext.ApplyMagPreset(preset, [.. magazines]).HandleExceptions();
-
+            __instance._uiContext.ApplyMagPreset(preset, SelectedMagazines().ToIl2CppList()).HandleExceptions();
             return false;
         }
     }

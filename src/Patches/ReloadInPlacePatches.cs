@@ -9,8 +9,10 @@ using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
+using Grid = EFT.InventoryLogic.Grid;
 
 namespace UIFixes;
 
@@ -37,7 +39,7 @@ public static class ReloadInPlacePatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemUiContext), nameof(ItemUiContext.ReloadWeapon));
+            return AccessTools.DeclaredMethod(typeof(ItemUiContext), nameof(ItemUiContext.ReloadWeapon));
         }
 
         [PatchPrefix]
@@ -59,7 +61,7 @@ public static class ReloadInPlacePatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemUiContext), nameof(ItemUiContext.FindSuitableMagazine));
+            return AccessTools.DeclaredMethod(typeof(ItemUiContext), nameof(ItemUiContext.FindSuitableMagazine));
         }
 
         [PatchPostfix]
@@ -77,35 +79,28 @@ public static class ReloadInPlacePatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemUiContext.CG_ReloadWeapon), nameof(ItemUiContext.CG_ReloadWeapon.method_0));
+            // grid => grid.FindLocationForItem(currentMagazine)
+            return Il2CppMethods.ByNativeName(typeof(ItemUiContext.__c__DisplayClass54_1), "<ReloadWeapon>b__0");
         }
 
         [PatchPrefix]
-        public static void Prefix(Grid grid, ref OperationResult<RemoveResult> __state)
+        public static void Prefix(Grid grid, ref RemoveResult __state)
         {
-            if (!Settings.SwapMags.Value)
+            if (!Settings.SwapMags.Value || FoundMagazine == null)
             {
                 return;
             }
 
             if (grid.Contains(FoundMagazine))
             {
-                __state = ItemManipulator.Remove(FoundMagazine, grid.ParentItem.Owner as ItemController, false);
+                __state = ItemManipulator.Remove(FoundMagazine, grid.ParentItem.Owner as ItemController, false).Value;
             }
         }
 
         [PatchPostfix]
-        public static void Postfix(OperationResult<RemoveResult> __state)
+        public static void Postfix(RemoveResult __state)
         {
-            if (!Settings.SwapMags.Value || __state.Value == null)
-            {
-                return;
-            }
-
-            if (__state.Succeeded)
-            {
-                __state.Value.RollBack();
-            }
+            __state?.RollBack();
         }
     }
 
@@ -113,13 +108,14 @@ public static class ReloadInPlacePatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemUiContext.CG_Class2919), nameof(ItemUiContext.CG_Class2919.method_5));
+            // g => g.Grid.GridWidth * g.Grid.GridHeight
+            return Il2CppMethods.ByNativeName(typeof(ItemUiContext.__c), "<ReloadWeapon>b__54_2");
         }
 
         [PatchPostfix]
         public static void Postfix(GridItemAddress g, ref int __result)
         {
-            if (!Settings.AlwaysSwapMags.Value)
+            if (!Settings.AlwaysSwapMags.Value || FoundAddress == null)
             {
                 return;
             }
@@ -139,10 +135,10 @@ public static class ReloadInPlacePatches
             if (Plugin.FikaPresent())
             {
                 Type type = Type.GetType("Fika.Core.Main.ClientClasses.HandsControllers.FikaClientFirearmController, Fika.Core");
-                return AccessTools.Method(type, "ReloadMag");
+                return AccessTools.DeclaredMethod(type, "ReloadMag");
             }
 
-            return AccessTools.Method(typeof(Player.FirearmController), nameof(Player.FirearmController.ReloadMag));
+            return AccessTools.DeclaredMethod(typeof(Player.FirearmController), nameof(Player.FirearmController.ReloadMag));
         }
 
         // By default this method will do a series of removes and adds, but not swap, to reload
@@ -221,7 +217,9 @@ public static class ReloadInPlacePatches
     }
 
     // Dumps the animator parameters, lol. Desparate times and all that
+#pragma warning disable SPT0013 // Not enabled on purpose
     public class InsertMagDebugPatch : ModulePatch
+#pragma warning restore SPT0013
     {
         protected override MethodBase GetTargetMethod()
         {

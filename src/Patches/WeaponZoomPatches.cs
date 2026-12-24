@@ -1,10 +1,11 @@
-﻿using System.Reflection;
+﻿using System;
+using System.Reflection;
 using Comfort.Common;
 using EFT;
 using EFT.UI;
 using EFT.UI.WeaponModding;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine.EventSystems;
 
 namespace UIFixes;
@@ -30,7 +31,7 @@ public static class WeaponZoomPatches
         public static void Prefix(EditBuildScreen __instance)
         {
             var scrollTrigger = __instance.gameObject.AddComponent<ScrollTrigger>();
-            scrollTrigger.OnOnScroll += eventData =>
+            scrollTrigger.OnOnScroll += new Action<PointerEventData>(eventData =>
             {
                 if (!Settings.WeaponZoomScroll.Value)
                 {
@@ -42,7 +43,7 @@ public static class WeaponZoomPatches
                     __instance._weaponPreview.Zoom(eventData.scrollDelta.y * 0.12f);
                     __instance.UpdatePositions();
                 }
-            };
+            });
         }
     }
 
@@ -62,14 +63,14 @@ public static class WeaponZoomPatches
             }
 
             var scrollTrigger = __instance.gameObject.AddComponent<ScrollTrigger>();
-            scrollTrigger.OnOnScroll += eventData =>
+            scrollTrigger.OnOnScroll += new Action<PointerEventData>(eventData =>
             {
                 if (__instance._weaponPreview != null && __instance != null)
                 {
                     __instance._weaponPreview.Zoom(eventData.scrollDelta.y * 0.12f);
                     __instance.UpdatePositions();
                 }
-            };
+            });
         }
     }
 

@@ -5,7 +5,7 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.Utilities;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using TMPro;
 using UnityEngine;
 
@@ -34,18 +34,18 @@ public static class StashSearchPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(TMP_InputField ____searchField)
+        public static void Postfix(StashSearchWindow __instance)
         {
-            ____searchField.GetOrAddComponent<SearchKeyListener>();
+            __instance._searchField.GetOrAddComponent<SearchKeyListener>();
 
             if (!string.IsNullOrEmpty(Query))
             {
-                ____searchField.text = Query;
+                __instance._searchField.text = Query;
                 Query = null;
             }
 
-            ____searchField.ActivateInputField();
-            ____searchField.Select();
+            __instance._searchField.ActivateInputField();
+            __instance._searchField.Select();
         }
     }
 
@@ -57,16 +57,16 @@ public static class StashSearchPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(ToggleEFT ____searchTab)
+        public static void Postfix(SimpleStashPanel __instance)
         {
-            if (____searchTab == null || Plugin.InRaid())
+            if (__instance._searchTab == null || Plugin.InRaid())
             {
                 return;
             }
 
-            SearchButton = ____searchTab;
+            SearchButton = __instance._searchTab;
 
-            var listener = ____searchTab.GetOrAddComponent<SearchKeyListener>();
+            var listener = __instance._searchTab.GetOrAddComponent<SearchKeyListener>();
             listener.Init(() =>
             {
                 if (Settings.StashSearchContextMenu.Value)
@@ -89,7 +89,7 @@ public static class StashSearchPatches
             ItemContext itemContext = ItemUiContext.Instance.CurrentItemContext;
 
             // Item being dragged
-            DragItemContext dragItemContext = ItemUiContext.Instance.R().DragItemContext;
+            DragItemContext dragItemContext = ItemUiContext.Instance._dragItemContext;
 
             // Only do anything if the mouse is over an item and nothing is being dragged
             if (itemContext == null || dragItemContext != null)
@@ -121,7 +121,7 @@ public static class StashSearchPatches
         }
 
         [PatchPostfix]
-        private static void Prefix(ItemContext itemContext, ContextInteractions<EItemInfoButton> __result)
+        public static void Postfix(ItemContext itemContext, ContextInteractions<EItemInfoButton> __result)
         {
             if (!Settings.StashSearchContextMenu.Value || Plugin.InRaid())
             {
@@ -129,7 +129,7 @@ public static class StashSearchPatches
             }
 
             // Not that
-            if (__result.GetType().FullName == "UIFixes.EmptySlotMenu")
+            if (__result is EmptySlotMenu)
             {
                 return;
             }
@@ -145,15 +145,15 @@ public static class StashSearchPatches
                 return;
             }
 
-            var text = "UI/SearchWindow/Tooltip/SearchInStash".Localized(EFT.EStringCase.Upper);
-            __result._dynamicInteractions["StashSearch"] = new(
+            var name = item.Name;
+            __result.AddDynamicInteraction(
                 "StashSearch",
-                text,
-                () =>
+                "UI/SearchWindow/Tooltip/SearchInStash".Localized(EStringCase.Upper),
+                new Action(() =>
                 {
-                    Query = item.Name.Localized();
+                    Query = name.Localized();
                     OpenSearch();
-                },
+                }),
                 ResourcesCache.Pop<Sprite>("Characteristics/Icons/FilterSearch"));
         }
     }
@@ -167,7 +167,7 @@ public static class StashSearchPatches
             return AccessTools.Method(
                 typeof(InteractionButtonsContainer),
                 nameof(InteractionButtonsContainer.CreateContextButton),
-                [typeof(string), typeof(string), typeof(SimpleContextMenuButton), typeof(RectTransform), typeof(Sprite), typeof(Action), typeof(Action), typeof(bool), typeof(bool)]);
+                [typeof(string), typeof(string), typeof(SimpleContextMenuButton), typeof(RectTransform), typeof(Sprite), typeof(Il2CppSystem.Action), typeof(Il2CppSystem.Action), typeof(bool), typeof(bool)]);
         }
 
         [PatchPostfix]

@@ -1,14 +1,12 @@
 using System;
-using System.Collections.Generic;
 using System.Reflection;
-using System.Threading.Tasks;
 using EFT.HandBook;
 using EFT.UI;
 using EFT.UI.Builds;
 using EFT.UI.Ragfair;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using SPT.Reflection.Utils;
+using SPTushonka.Reflection.Patching;
+using SPTushonka.Reflection.Utils;
 using TMPro;
 using UnityEngine.UI;
 
@@ -24,7 +22,6 @@ public static class FilterStockPresetsPatches
 
     public class BuildsCategoriesPanelPatch : ModulePatch
     {
-        private static bool InPatch = false;
         private static string LastSearch = null;
 
         protected override MethodBase GetTargetMethod()
@@ -33,29 +30,22 @@ public static class FilterStockPresetsPatches
         }
 
         [PatchPrefix]
-        public static bool Prefix(
+        public static void Prefix(
             BuildsCategoriesPanel __instance,
             RagFair ragfair,
             Handbook handbook,
-            HandbookNodes nodes,
-            HandbookNodes filteredNodes,
+            ref HandbookNodes nodes,
+            ref HandbookNodes filteredNodes,
             SimpleContextMenu contextMenu,
             EViewListType viewListType,
             EWindowType windowType,
             string initialNodeId,
-            Action<NodeBaseView, string> onSelection,
-            Action<NodeBaseView, string> onConfirmedSelection,
-            TMP_InputField ___SearchInputField,
-            ref Task __result)
+            Il2CppSystem.Action<NodeBaseView, string> onSelection,
+            Il2CppSystem.Action<NodeBaseView, string> onConfirmedSelection)
         {
-            if (InPatch)
-            {
-                return true;
-            }
-
             if (LastSearch != null)
             {
-                ___SearchInputField.text = LastSearch;
+                __instance.SearchInputField.text = LastSearch;
                 LastSearch = null;
             }
 
@@ -63,18 +53,18 @@ public static class FilterStockPresetsPatches
             var originalFilteredNodes = new HandbookNodes(filteredNodes);
             void Reload(object sender, EventArgs args)
             {
-                LastSearch = ___SearchInputField.text;
+                LastSearch = __instance.SearchInputField.text;
                 __instance.Close();
                 __instance.Show(ragfair, handbook, originalNodes, originalFilteredNodes, contextMenu, viewListType, windowType, initialNodeId, onSelection, onConfirmedSelection);
             }
 
             Settings.ShowStockPresets.SettingChanged += Reload;
-            __instance.R().UI.AddDisposable(() => Settings.ShowStockPresets.SettingChanged -= Reload);
+            __instance.UI.OnDispose(() => Settings.ShowStockPresets.SettingChanged -= Reload);
 
             if (!Settings.ShowStockPresets.Value)
             {
                 // These entity node things are a disaster, the only way to filter to is to competely clone the whole tree
-                HandbookNodes root = new(new Dictionary<string, HandbookNode>());
+                HandbookNodes root = new(new Il2CppSystem.Collections.Generic.Dictionary<string, HandbookNode>());
                 foreach (var node in nodes.Values)
                 {
                     // CreateDummy is in fact dummy and doesn't set child count properly; then I manually clone & add children
@@ -84,13 +74,9 @@ public static class FilterStockPresetsPatches
                     root.Add(dummy.Data.Id, dummy);
                 }
 
-                InPatch = true;
-                __result = __instance.Show(ragfair, handbook, root, new HandbookNodes(root), contextMenu, viewListType, windowType, initialNodeId, onSelection, onConfirmedSelection);
-                InPatch = false;
-                return false;
+                nodes = root;
+                filteredNodes = new HandbookNodes(root);
             }
-
-            return true;
         }
 
         [PatchPostfix]
@@ -146,11 +132,11 @@ public static class FilterStockPresetsPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(BuildsCategoriesPanel ____categoriesPanel)
+        public static void Postfix(OpenBuildWindow __instance)
         {
-            var subPanel = ____categoriesPanel.transform.Find("Panel");
+            var subPanel = __instance._categoriesPanel.transform.Find("Panel");
 
-            var onlyAvailableToggle = ____categoriesPanel.GetComponentInParent<EditBuildScreen>().transform.Find("Toggle Group/OnlyAvailable");
+            var onlyAvailableToggle = __instance._categoriesPanel.GetComponentInParent<EditBuildScreen>().transform.Find("Toggle Group/OnlyAvailable");
             Toggle stockCheckbox = UnityEngine.Object.Instantiate(onlyAvailableToggle.GetComponent<Toggle>(), subPanel, false);
             stockCheckbox.name = "StockCheckbox";
             stockCheckbox.transform.SetSiblingIndex(2);
@@ -163,8 +149,8 @@ public static class FilterStockPresetsPatches
             textMesh.enableAutoSizing = false;
             textMesh.fontSize = 13f;
 
-            stockCheckbox.onValueChanged.AddListener(value => Settings.ShowStockPresets.Value = value);
-            Settings.ShowStockPresets.Bind(enabled => stockCheckbox.Set(enabled, false));
+            stockCheckbox.onValueChanged.AddListener(new Action<bool>(value => Settings.ShowStockPresets.Value = value));
+            stockCheckbox.OnDestroyed(Settings.ShowStockPresets.Bind(enabled => stockCheckbox.Set(enabled, false)));
         }
     }
 }

@@ -6,6 +6,8 @@ using UnityEngine;
 
 namespace UIFixes;
 
+using KeyboardShortcut = BepInEx.Unity.IL2CPP.Configuration.KeyboardShortcut;
+
 public static class SettingExtensions
 {
     public static Action Subscribe<T>(this ConfigEntry<T> configEntry, Action<T> onChange)

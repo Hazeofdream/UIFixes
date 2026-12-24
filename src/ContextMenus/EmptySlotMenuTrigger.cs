@@ -1,17 +1,21 @@
 ﻿using System;
 using EFT.InventoryLogic;
 using EFT.UI;
+using Il2CppInterop.Runtime.Injection;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
 namespace UIFixes;
 
-public class EmptySlotMenuTrigger : MonoBehaviour, IPointerClickHandler, IPointerDownHandler, IPointerUpHandler, IPointerEnterHandler, IPointerExitHandler
+public class EmptySlotMenuTrigger(IntPtr pointer) : MonoBehaviour(pointer), IPointerClickHandler, IPointerDownHandler, IPointerUpHandler, IPointerEnterHandler, IPointerExitHandler
 {
     private ItemUiContext _itemUiContext;
     private Slot _slot;
     private ItemContext _parentContext;
     private bool _hovered = false;
+
+    // The context of the last menu that was opened. Nothing tells when the game is done with it, only that it is by the next one
+    private static EmptySlotContext MenuContext;
 
     public void Init(Slot slot, ItemContext parentContext, ItemUiContext itemUiContext)
     {
@@ -30,7 +34,7 @@ public class EmptySlotMenuTrigger : MonoBehaviour, IPointerClickHandler, IPointe
         if (Settings.LinkedSearchKeyBind.Value.IsDown())
         {
             using EmptySlotContext context = new(_slot, _parentContext, _itemUiContext);
-            var interactions = _itemUiContext.GetItemContextInteractions(context, null);
+            var interactions = _itemUiContext.GetItemContextInteractions(context);
             interactions.ExecuteInteraction(EItemInfoButton.LinkedSearch);
 
             // Call this explicitly since screen transition prevents it from firing normally
@@ -38,12 +42,18 @@ public class EmptySlotMenuTrigger : MonoBehaviour, IPointerClickHandler, IPointe
         }
     }
 
+    public void OnDestroy()
+    {
+        this.LetGo();
+    }
+
     public void OnPointerClick(PointerEventData eventData)
     {
         if (eventData.button == PointerEventData.InputButton.Right)
         {
-            EmptySlotContext context = new(_slot, _parentContext, _itemUiContext);
-            _itemUiContext.ShowContextMenu(context, eventData.position);
+            MenuContext?.Dispose();
+            MenuContext = new(_slot, _parentContext, _itemUiContext);
+            _itemUiContext.ShowContextMenu(MenuContext, eventData.position);
         }
     }
 
@@ -62,23 +72,53 @@ public class EmptySlotMenuTrigger : MonoBehaviour, IPointerClickHandler, IPointe
     public void OnPointerUp(PointerEventData eventData) { }
 }
 
-public class EmptySlotContext(Slot slot, ItemContext parentContext, ItemUiContext itemUiContext) : ItemContext(parentContext.Item, parentContext.ViewType, parentContext)
+public class EmptySlotContext : ItemContext
 {
-    private readonly Slot _slot = slot;
-    private readonly ItemUiContext _itemUiContext = itemUiContext;
+    private readonly Slot _slot;
+    private readonly ItemUiContext _itemUiContext;
+    private EmptySlotMenu _menu;
+    private bool _disposed;
 
-    public override ContextInteractions<EItemInfoButton> GetItemContextInteractions(Action closeAction)
+    public EmptySlotContext(IntPtr pointer) : base(pointer) { }
+
+    public EmptySlotContext(Slot slot, ItemContext parentContext, ItemUiContext itemUiContext) : base(ClassInjector.DerivedConstructorPointer<EmptySlotContext>())
     {
-        return new EmptySlotMenu(_slot, Source, _itemUiContext, () =>
+        ClassInjector.DerivedConstructorBody(this);
+        ClassInjector.InvokeBaseConstructor<ItemContext>(this, parentContext.Item, parentContext.ViewType, parentContext);
+
+        _slot = slot;
+        _itemUiContext = itemUiContext;
+    }
+
+    public override ContextInteractions<EItemInfoButton> GetItemContextInteractions(Il2CppSystem.Action closeAction)
+    {
+        _menu?.LetGo();
+        _menu = new EmptySlotMenu(_slot, Source, _itemUiContext, () =>
         {
             Dispose();
             closeAction?.Invoke();
         });
+
+        return _menu;
     }
 
     public override ItemContext CreateChild(Item item)
     {
         // Should never happen
         throw new NotImplementedException();
+    }
+
+    public override void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        base.Dispose();
+
+        _menu?.LetGo();
+        this.LetGo();
     }
 }

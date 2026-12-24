@@ -44,19 +44,20 @@ public static class Extensions
         var activeSubcategories = panel.GetComponentsInChildren<SubcategoryView>();
         float currentHeight = activeCategories.Length * categoryHeight + activeSubcategories.Length * subcategoryHeight;
 
-        var categories = panel.GetComponentsInChildren<CombinedView>()
+        CategoryView[] categories = panel.GetComponentsInChildren<CombinedView>()
             .Where(cv => cv.transform.childCount > 0)
             .Select(cv => cv.transform.GetChild(0).GetComponent<CategoryView>())
-            .Where(c => c != null && c.gameObject.activeInHierarchy);
+            .Where(c => c != null && c.gameObject.activeInHierarchy)
+            .ToArray();
 
         int categoryTrees = 0;
-        while (categories.Any())
+        while (categories.Length > 0)
         {
-            categoryTrees = Math.Max(categoryTrees, categories.Count());
+            categoryTrees = Math.Max(categoryTrees, categories.Length);
 
             // This is all child categories that aren't already open; have matching *offers* (x.Count); and if they have children themselves they're a category, otherwise a subcategory
             float additionalHeight = categories
-                .Where(c => !c.R().IsOpen && c.Node != null)
+                .Where(c => !c._categoryOpen && c.Node != null)
                 .SelectMany(c => c.Node.Children)
                 .Where(n => n.Count > 0)
                 .Sum(n => n.Children.Any() ? categoryHeight : subcategoryHeight);
@@ -67,14 +68,14 @@ public static class Extensions
             }
 
             currentHeight += additionalHeight;
-            categories = categories.SelectMany(c => c.OpenCategory()).Where(v => v.gameObject.activeInHierarchy).OfType<CategoryView>();
+            categories = categories.SelectMany(c => c.OpenCategory()).Where(v => v.gameObject.activeInHierarchy).OfType<CategoryView>().ToArray();
         }
     }
 
     // This is a version of InventoryController.GetAcceptableItemsNonAlloc that will recurse into containers
     public static void GetAcceptableItemsDeep<TItem>(
         this InventoryController inventoryController,
-        EquipmentSlot[] equipmentSlots,
+        IEnumerable<EquipmentSlot> equipmentSlots,
         IList<TItem> preAllocatedList,
         Predicate<TItem> predicate = null,
         Predicate<ContainerCollection> goDeeperPredicate = null) where TItem : Item

@@ -1,8 +1,9 @@
+using System;
 using System.Reflection;
 using EFT.UI;
 using EFT.Utilities;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -20,7 +21,7 @@ public static class PlayerModelViewPatches
         protected override MethodBase GetTargetMethod()
         {
             // this method is called when PlayerModelView is loaded
-            return AccessTools.Method(typeof(InventoryPlayerModelWithStatsWindow), nameof(InventoryPlayerModelWithStatsWindow.CG_ShowPreview));
+            return AccessTools.Method(typeof(InventoryPlayerModelWithStatsWindow), nameof(InventoryPlayerModelWithStatsWindow._ShowPreview_b__64_0));
         }
 
         private const float MAX_ZOOM_IN_Z = 4.69f;
@@ -29,18 +30,14 @@ public static class PlayerModelViewPatches
         private const float MAX_Y = 1f;
 
         [PatchPrefix]
-        public static bool Prefix(
-            InventoryPlayerModelWithStatsWindow __instance,
-            PlayerModelView ____playerModelView,
-            XCoordRotation ____rotator,
-            DragTrigger ____dragTrigger)
+        public static bool Prefix(InventoryPlayerModelWithStatsWindow __instance)
         {
-            if (!____playerModelView)
+            if (!__instance._playerModelView)
             {
                 return true;
             }
 
-            if (!TryGetCamera(____playerModelView, out var camera))
+            if (!TryGetCamera(__instance._playerModelView, out var camera))
             {
                 return true;
             }
@@ -49,22 +46,29 @@ public static class PlayerModelViewPatches
             camera.nearClipPlane = 0.01f;
             cameraTransform.localPosition = new(-0.0001f, -0.2f, 0.49f);
 
-            ____rotator.Init(____playerModelView.ModelPlayerPoser.transform);
+            __instance._rotator.Init(__instance._playerModelView.ModelPlayerPoser.transform);
 
-            var scrollTrigger = ____dragTrigger.gameObject.GetOrAddComponent<ScrollTrigger>();
+            var scrollTrigger = __instance._dragTrigger.gameObject.GetOrAddComponent<ScrollTrigger>();
 
-            void OnDrag(PointerEventData eventData) => RotatePanCamera(eventData, __instance, cameraTransform);
-            void OnOnScroll(PointerEventData eventData) => ZoomCamera(eventData, cameraTransform);
+            Action<PointerEventData> onDrag = eventData => RotatePanCamera(eventData, __instance, cameraTransform);
+            Action<PointerEventData> onScroll = eventData => ZoomCamera(eventData, cameraTransform);
 
-            ____dragTrigger.onDrag += OnDrag;
-            scrollTrigger.OnOnScroll += OnOnScroll;
+            __instance._dragTrigger.onDrag += onDrag;
+            scrollTrigger.OnOnScroll += onScroll;
 
             // When clothes change, this screen doesn't get closed but the player view does.
             // Cleaning up the handlers on the model's cleanup prevents them from piling up
-            ____playerModelView.R().UI.AddDisposable(() =>
+            __instance._playerModelView.UI.OnDispose(() =>
             {
-                ____dragTrigger.onDrag -= OnDrag;
-                scrollTrigger.OnOnScroll -= OnOnScroll;
+                __instance._dragTrigger.onDrag -= onDrag;
+                scrollTrigger.OnOnScroll -= onScroll;
+
+                // The handlers are never freed, so don't let them hold on to all this
+                __instance = null;
+                cameraTransform = null;
+                scrollTrigger = null;
+                onDrag = null;
+                onScroll = null;
             });
 
             return false;

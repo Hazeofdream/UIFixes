@@ -1,14 +1,13 @@
 using System;
-using System.Linq;
 using System.Reflection;
 using Comfort.Common;
-using Diz.LanguageExtensions;
 using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using EFT.UI.WeaponModding;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -24,7 +23,8 @@ public static class DropdownPatches
         new ModdingScreenListenClosePatch().Enable();
 
         new SlotViewClickOpenPatch().Enable();
-        new ItemSelectionCellClickOpenPatch().Enable();
+        new ItemSelectionCellClickOpenPatch(typeof(ItemSelectionCell)).Enable();
+        new ItemSelectionCellClickOpenPatch(typeof(FuelSelectionCell)).Enable();
 
         new EmptySlotRemovePointerDownPatch().Enable();
         new EmptySlotInteractablePatch().Enable();
@@ -111,11 +111,11 @@ public static class DropdownPatches
         }
     }
 
-    public class ItemSelectionCellClickOpenPatch : ModulePatch
+    public class ItemSelectionCellClickOpenPatch(Type type) : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemSelectionCell), nameof(ItemSelectionCell.Awake));
+            return AccessTools.DeclaredMethod(type, nameof(ItemSelectionCell.Awake));
         }
 
         [PatchPostfix]
@@ -135,7 +135,7 @@ public static class DropdownPatches
         protected override MethodBase GetTargetMethod()
         {
             // Fully qualified because declared with the interface in the name
-            return AccessTools.Method(typeof(EmptyItemView), "UnityEngine.EventSystems.IPointerDownHandler.OnPointerDown");
+            return Il2CppMethods.ByNativeName(typeof(EmptyItemView), "UnityEngine.EventSystems.IPointerDownHandler.OnPointerDown");
         }
 
         [PatchPrefix]
@@ -145,18 +145,22 @@ public static class DropdownPatches
         }
     }
 
+    // This makes its empty slot not interactable, which also blocks clicks
     public class EmptySlotInteractablePatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.PropertySetter(typeof(EmptyItemView), nameof(EmptyItemView.Interactable));
+            return AccessTools.DeclaredMethod(typeof(ModdingScreenSlotView), nameof(ModdingScreenSlotView.Show));
         }
 
-        [PatchPrefix]
-        public static bool Prefix(bool value, ref bool ____interactable)
+        [PatchPostfix]
+        public static void Postfix(ModdingScreenSlotView __instance)
         {
-            ____interactable = value;
-            return false;
+            foreach (EmptyItemView emptyItemView in __instance._moddingItemContainer.GetComponentsInChildren<EmptyItemView>())
+            {
+                emptyItemView._highlight.interactable = true;
+                emptyItemView._highlight.blocksRaycasts = true;
+            }
         }
     }
 
@@ -168,16 +172,16 @@ public static class DropdownPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(EmptyItemView __instance, ref bool ____interactable, ModdingSelectableItemContext ____itemContext)
+        public static void Postfix(EmptyItemView __instance)
         {
             // initialize _interactable since BSG can't be bothered to
-            ____interactable = true;
+            __instance._interactable = true;
 
             __instance.GetOrAddComponent<ClickHandler>().Init(() =>
             {
                 if (__instance.Interactable) // normal behavior
                 {
-                    ____itemContext?.ToggleSelection();
+                    __instance._itemContext?.ToggleSelection();
                 }
                 else // Patched behavior
                 {
@@ -194,7 +198,7 @@ public static class DropdownPatches
         }
     }
 
-    // BSG forgets to rollback the removeOperation below if the addOperation fails. Reimplement method to fix.
+    // BSG forgets to put the old item back if the new one can't be added
     public class FixBlockedItemSwapPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
@@ -203,49 +207,22 @@ public static class DropdownPatches
         }
 
         [PatchPrefix]
-        public static bool Prefix(EditBuildManipulation __instance, Item item, Slot slot, bool simulate, ref Error error, ref bool __result)
+        public static void Prefix(Slot slot, out Item __state)
         {
-            if (item?.TemplateId == slot.ContainedItem?.TemplateId)
-            {
-                error = null;
-                __result = true;
-                return false;
-            }
+            __state = slot.ContainedItem;
+        }
 
-            OperationResult removeOperation = default;
-            if (slot.ContainedItem != null)
+        [PatchPostfix]
+        public static void Postfix(EditBuildManipulation __instance, Slot slot, bool __result, Item __state)
+        {
+            if (!__result && __state != null && slot.ContainedItem == null)
             {
-                removeOperation = ItemManipulator.Remove(slot.ContainedItem, __instance.InventoryController, item == null && simulate);
-                error = removeOperation.Error;
-                __result = removeOperation.Succeeded;
-                if (removeOperation.Failed)
-                {
-                    return false;
-                }
+                ItemManipulator.AddWithoutRestrictions(__state, slot.CreateItemAddress(), __instance.InventoryController);
             }
-
-            OperationResult<AddResult> addOperation = default;
-            if (item != null)
-            {
-                addOperation = ItemManipulator.Add(
-                    item.CloneItem(__instance.InventoryController),
-                    slot.CreateItemAddress(),
-                    __instance.InventoryController,
-                    simulate);
-                error = addOperation.Error;
-                __result = addOperation.Succeeded;
-            }
-
-            if (simulate || addOperation.Failed)
-            {
-                removeOperation.Value?.RollBack();
-            }
-
-            return false;
         }
     }
 
-    private class ClickHandler : MonoBehaviour, IPointerClickHandler
+    public class ClickHandler(IntPtr pointer) : MonoBehaviour(pointer), IPointerClickHandler
     {
         private Action _onClick;
 
@@ -261,5 +238,7 @@ public static class DropdownPatches
                 _onClick();
             }
         }
+
+        public void OnDestroy() => this.LetGo();
     }
 }

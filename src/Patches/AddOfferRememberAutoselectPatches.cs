@@ -2,15 +2,12 @@
 using EFT.UI;
 using EFT.UI.Ragfair;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using UnityEngine;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
 public static class AddOfferRememberAutoselectPatches
 {
-    private static readonly string PlayerPrefKey = "UIFixes.AddOffer.AutoselectSimilar";
-
     public static void Enable()
     {
         new RememberAutoselectPatch().Enable();
@@ -20,8 +17,7 @@ public static class AddOfferRememberAutoselectPatches
         {
             if (!enabled)
             {
-                PlayerPrefs.DeleteKey(PlayerPrefKey);
-                PlayerPrefs.Save();
+                Settings.LastAutoselectSimilar.Value = Settings.NothingRemembered;
             }
         });
     }
@@ -30,7 +26,10 @@ public static class AddOfferRememberAutoselectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
+            // Runs: Awake adds this method itself to the toggle as a listener
+#pragma warning disable SPT0001
             return AccessTools.Method(typeof(AddOfferWindow), nameof(AddOfferWindow.AutoSelectSimilarChanged));
+#pragma warning restore SPT0001
         }
 
         [PatchPostfix]
@@ -38,8 +37,7 @@ public static class AddOfferRememberAutoselectPatches
         {
             if (Settings.RememberAutoselectSimilar.Value)
             {
-                PlayerPrefs.SetInt(PlayerPrefKey, value ? 1 : 0);
-                PlayerPrefs.Save();
+                Settings.LastAutoselectSimilar.Value = value ? 1 : 0;
             }
         }
     }
@@ -52,12 +50,11 @@ public static class AddOfferRememberAutoselectPatches
         }
 
         [PatchPrefix]
-        public static void Prefix(UpdatableToggle ____autoSelectSimilar)
+        public static void Prefix(AddOfferWindow __instance)
         {
-            if (Settings.RememberAutoselectSimilar.Value && PlayerPrefs.HasKey(PlayerPrefKey))
+            if (Settings.RememberAutoselectSimilar.Value && Settings.LastAutoselectSimilar.Value != Settings.NothingRemembered)
             {
-                ____autoSelectSimilar.UpdateValue(PlayerPrefs.GetInt(PlayerPrefKey) == 1);
-                PlayerPrefs.Save();
+                __instance._autoSelectSimilar.UpdateValue(Settings.LastAutoselectSimilar.Value == 1);
             }
         }
     }

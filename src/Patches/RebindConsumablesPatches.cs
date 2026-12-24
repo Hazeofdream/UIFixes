@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -7,7 +6,7 @@ using EFT;
 using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -25,13 +24,17 @@ public static class RebindConsumablesPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.Discard), [typeof(Item), typeof(ItemController), typeof(bool)]);
+            // The overload with fewer parameters calls this one, and is inlined in most places
+            return AccessTools.Method(
+                typeof(ItemManipulator),
+                nameof(ItemManipulator.Discard),
+                [typeof(Item), typeof(ItemController), typeof(bool), typeof(bool)]);
         }
 
         [PatchPostfix]
-        public static void Postfix(Item item, bool simulate, OperationResult<DiscardResult> __result)
+        public static void Postfix(Item item, bool ignoreRestrictions, bool simulate, OperationResult<DiscardResult> __result)
         {
-            if (!Settings.RebindConsumables.Value || simulate || !__result.Succeeded)
+            if (!Settings.RebindConsumables.Value || simulate || ignoreRestrictions || !__result.Succeeded)
             {
                 return;
             }
@@ -82,7 +85,7 @@ public static class RebindConsumablesPatches
             return;
         }
 
-        ItemUiContext.Instance.WaitOneFrame(() =>
+        ItemUiContext.Instance.WaitOneFrame(Il2CppHelper.Once(() =>
         {
             List<Item> matchItems = [];
             controller.GetAcceptableItemsDeep(Slots, matchItems, g => g.TemplateId == unbindOperation.Item.TemplateId);
@@ -92,6 +95,6 @@ public static class RebindConsumablesPatches
             {
                 controller.TryRunNetworkTransaction(BindResult.Run(controller, nextItem, unbindOperation.Index, true), null);
             }
-        });
+        }));
     }
 }

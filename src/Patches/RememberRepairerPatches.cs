@@ -1,8 +1,8 @@
-﻿using System.Reflection;
+﻿using System;
+using System.Reflection;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using UnityEngine;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -16,7 +16,7 @@ public static class RememberRepairerPatches
 
     public class RememberRepairerPatch : ModulePatch
     {
-        private static readonly string PlayerPrefKey = "UIFixes.Repair.CurrentRepairerIndex";
+        private static readonly Action<int> OnRepairerChanged = index => Settings.LastRepairer.Value = index;
 
         protected override MethodBase GetTargetMethod()
         {
@@ -26,11 +26,11 @@ public static class RememberRepairerPatches
         [PatchPostfix]
         public static void Postfix(RepairerParametersPanel __instance)
         {
-            __instance.R().UI.AddDisposable(__instance._tradersDropDown.OnValueChanged.Subscribe(index => PlayerPrefs.SetInt(PlayerPrefKey, index)));
+            __instance.UI.AddDisposable(__instance._tradersDropDown.OnValueChanged.Subscribe(OnRepairerChanged));
 
-            if (PlayerPrefs.HasKey(PlayerPrefKey))
+            if (Settings.LastRepairer.Value != Settings.NothingRemembered)
             {
-                __instance._tradersDropDown.UpdateValue(PlayerPrefs.GetInt(PlayerPrefKey));
+                __instance._tradersDropDown.UpdateValue(Settings.LastRepairer.Value);
             }
         }
     }
@@ -45,7 +45,7 @@ public static class RememberRepairerPatches
         [PatchPostfix]
         public static void Postfix(RepairerParametersPanel __instance)
         {
-            __instance._conditionSlider.CG_Awake(); // like clicking >>, aka select max value
+            __instance._conditionSlider._Awake_b__28_0(); // like clicking >>, aka select max value
         }
     }
 }

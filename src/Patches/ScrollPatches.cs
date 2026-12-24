@@ -1,14 +1,11 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Reflection;
 using EFT.Hideout;
 using EFT.Quests;
 using EFT.UI;
-using EFT.UI.Chat;
-using EFT.UI.Ragfair;
 using EFT.UI.Utilities.LightScroller;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.EventSystems;
@@ -18,13 +15,9 @@ namespace UIFixes;
 
 public static class ScrollPatches
 {
+    // The game handles Home, End, PageUp and PageDown itself in the stash, trader, flea market and messenger screens
     public static void Enable()
     {
-        new EnhanceStashScrollingPatch().Enable();
-        new EnchanceTraderStashScrollingPatch().Enable();
-        new EnhanceFleaScrollingPatch().Enable();
-        new EnhanceMailScrollingPatch().Enable();
-
         new MouseScrollingSpeedPatch().Enable();
         new LightScrollerSpeedPatch().Enable();
 
@@ -35,214 +28,75 @@ public static class ScrollPatches
 
     private static bool HandleInput(ScrollRect scrollRect)
     {
-        if (Plugin.TextboxActive())
+        if (scrollRect == null || Plugin.TextboxActive())
         {
             return false;
         }
 
-        if (scrollRect != null)
+        if (Settings.UseHomeEnd.Value)
         {
-            if (Settings.UseHomeEnd.Value)
+            if (Input.GetKeyDown(KeyCode.Home))
             {
-                if (Input.GetKeyDown(KeyCode.Home))
-                {
-                    scrollRect.verticalNormalizedPosition = 1f;
-                    return true;
-                }
-                if (Input.GetKeyDown(KeyCode.End))
-                {
-                    scrollRect.verticalNormalizedPosition = 0f;
-                    return true;
-                }
+                scrollRect.verticalNormalizedPosition = 1f;
+                return true;
+            }
+            if (Input.GetKeyDown(KeyCode.End))
+            {
+                scrollRect.verticalNormalizedPosition = 0f;
+                return true;
+            }
+        }
+
+        if (Settings.RebindPageUpDown.Value)
+        {
+            if (Input.GetKeyDown(KeyCode.PageUp))
+            {
+                scrollRect.verticalNormalizedPosition = Math.Min(1f, scrollRect.verticalNormalizedPosition + GetPageSize(scrollRect));
+                return true;
             }
 
-            if (Settings.RebindPageUpDown.Value)
+            if (Input.GetKeyDown(KeyCode.PageDown))
             {
-                if (Input.GetKeyDown(KeyCode.PageUp))
-                {
-                    // Duplicate this code to avoid running it every frame
-                    Rect contentRect = scrollRect.content.rect;
-                    Rect viewRect = scrollRect.RectTransform().rect;
-                    float pageSize = viewRect.height / contentRect.height;
-
-
-                    scrollRect.verticalNormalizedPosition = Math.Min(1f, scrollRect.verticalNormalizedPosition + pageSize);
-                    return true;
-                }
-
-                if (Input.GetKeyDown(KeyCode.PageDown))
-                {
-                    // Duplicate this code to avoid running it every frame
-                    Rect contentRect = scrollRect.content.rect;
-                    Rect viewRect = scrollRect.RectTransform().rect;
-                    float pageSize = viewRect.height / contentRect.height;
-
-
-                    scrollRect.verticalNormalizedPosition = Math.Max(0f, scrollRect.verticalNormalizedPosition - pageSize);
-                    return true;
-                }
+                scrollRect.verticalNormalizedPosition = Math.Max(0f, scrollRect.verticalNormalizedPosition - GetPageSize(scrollRect));
+                return true;
             }
         }
 
         return false;
     }
 
-    // LightScrollers don't expose heights that I can see, so just fudge it with fake OnScroll events
-    private static bool HandleInput(LightScroller lightScroller)
+    private static float GetPageSize(ScrollRect scrollRect)
     {
-        if (lightScroller != null)
-        {
-            if (Settings.UseHomeEnd.Value)
-            {
-                if (Input.GetKeyDown(KeyCode.Home))
-                {
-                    lightScroller.SetScrollPosition(lightScroller._order == LightScroller.EScrollOrder.Straight ? 0f : 1f);
-                    return true;
-                }
-                if (Input.GetKeyDown(KeyCode.End))
-                {
-                    lightScroller.SetScrollPosition(lightScroller._order == LightScroller.EScrollOrder.Straight ? 1f : 0f);
-                    return true;
-                }
-            }
-
-            if (Settings.RebindPageUpDown.Value)
-            {
-                if (Input.GetKeyDown(KeyCode.PageUp))
-                {
-                    var eventData = new PointerEventData(EventSystem.current)
-                    {
-                        scrollDelta = new Vector2(0f, 25f)
-                    };
-                    lightScroller.OnScroll(eventData);
-                    return true;
-                }
-                if (Input.GetKeyDown(KeyCode.PageDown))
-                {
-                    var eventData = new PointerEventData(EventSystem.current)
-                    {
-                        scrollDelta = new Vector2(0f, -25f)
-                    };
-                    lightScroller.OnScroll(eventData);
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return scrollRect.RectTransform().rect.height / scrollRect.content.rect.height;
     }
 
-    private static IEnumerable<CodeInstruction> RemovePageUpDownHandling(IEnumerable<CodeInstruction> instructions)
+    private static int GetMouseScrollMulti()
     {
-        foreach (var instruction in instructions)
-        {
-            if (instruction.LoadsConstant((int)KeyCode.PageUp))
-            {
-                yield return new CodeInstruction(instruction)
-                {
-                    operand = 0
-                };
-            }
-            else if (instruction.LoadsConstant((int)KeyCode.PageDown))
-            {
-                yield return new CodeInstruction(instruction)
-                {
-                    operand = 0
-                };
-            }
-            else
-            {
-                yield return instruction;
-            }
-        }
+        return Settings.UseRaidMouseScrollMulti.Value && Plugin.InRaid() ? Settings.MouseScrollMultiInRaid.Value : Settings.MouseScrollMulti.Value;
     }
 
-    public class KeyScrollListener : MonoBehaviour
+    public class KeyScrollListener(IntPtr pointer) : MonoBehaviour(pointer)
     {
         private ScrollRect _scrollRect;
 
-        public UnityEvent OnKeyScroll;
+        public Action OnKeyScroll;
 
         public void Awake()
         {
             _scrollRect = GetComponent<ScrollRect>();
-            OnKeyScroll = new();
         }
 
         public void Update()
         {
             if (HandleInput(_scrollRect))
             {
-                OnKeyScroll.Invoke();
+                OnKeyScroll?.Invoke();
             }
         }
-    }
 
-    // Improve scrolling on stashes
-    public class EnhanceStashScrollingPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
+        public void OnDestroy()
         {
-            return AccessTools.Method(typeof(SimpleStashPanel), nameof(SimpleStashPanel.Update));
-        }
-
-        [PatchPrefix]
-        public static void Prefix(SimpleStashPanel __instance, ScrollRect ____stashScroll, ItemUiContext ____itemUiContext)
-        {
-            // Ignore Trading screen, that is handled separately
-            if (____itemUiContext?.ContextType == EItemUiContextType.TraderScreen)
-            {
-                return;
-            }
-
-            // For some reason, sometimes SimpleStashPanel doesn't have a reference to its own ScrollRect? 
-            HandleInput(____stashScroll ?? __instance.GetComponentInChildren<ScrollRect>());
-        }
-
-        [PatchTranspiler]
-        public static IEnumerable<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions)
-        {
-            return Settings.RebindPageUpDown.Value ? RemovePageUpDownHandling(instructions) : instructions;
-        }
-    }
-
-    public class EnchanceTraderStashScrollingPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(TraderDealScreen), nameof(TraderDealScreen.Update));
-        }
-
-        [PatchPrefix]
-        public static void Prefix(TraderDealScreen __instance)
-        {
-            HandleInput(__instance.TradeMode == ETradeMode.Purchase ? __instance._traderScroll : __instance._stashScroll);
-        }
-
-        [PatchTranspiler]
-        public static IEnumerable<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions)
-        {
-            return Settings.RebindPageUpDown.Value ? RemovePageUpDownHandling(instructions) : instructions;
-        }
-    }
-
-    public class EnhanceFleaScrollingPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(OfferViewList), nameof(OfferViewList.Update));
-        }
-
-        [PatchPrefix]
-        public static void Prefix(OfferViewList __instance)
-        {
-            HandleInput(__instance._scroller);
-        }
-
-        [PatchTranspiler]
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-        {
-            return Settings.RebindPageUpDown.Value ? RemovePageUpDownHandling(instructions) : instructions;
+            this.LetGo();
         }
     }
 
@@ -266,26 +120,6 @@ public static class ScrollPatches
         }
     }
 
-    public class EnhanceMailScrollingPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(MessagesContainer), nameof(MessagesContainer.Update));
-        }
-
-        [PatchPrefix]
-        public static void Prefix(MessagesContainer __instance)
-        {
-            HandleInput(__instance._scroller);
-        }
-
-        [PatchTranspiler]
-        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
-        {
-            return Settings.RebindPageUpDown.Value ? RemovePageUpDownHandling(instructions) : instructions;
-        }
-    }
-
     public class MouseScrollingSpeedPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
@@ -296,23 +130,22 @@ public static class ScrollPatches
         [PatchPrefix]
         public static void Prefix(PointerEventData data)
         {
-            int multi = Settings.UseRaidMouseScrollMulti.Value && Plugin.InRaid() ? Settings.MouseScrollMultiInRaid.Value : Settings.MouseScrollMulti.Value;
-            data.scrollDelta *= multi;
+            data.scrollDelta *= GetMouseScrollMulti();
         }
     }
 
     public class LightScrollerSpeedPatch : ModulePatch
     {
+        // Not Scroll(), because PageUp and PageDown go through that too
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(LightScroller), nameof(LightScroller.Scroll));
+            return AccessTools.Method(typeof(LightScroller), nameof(LightScroller.OnScroll));
         }
 
         [PatchPrefix]
-        public static void Prefix(ref float deltaPixels)
+        public static void Prefix(PointerEventData eventData)
         {
-            int multi = Settings.UseRaidMouseScrollMulti.Value && Plugin.InRaid() ? Settings.MouseScrollMultiInRaid.Value : Settings.MouseScrollMulti.Value;
-            deltaPixels *= multi;
+            eventData.scrollDelta *= GetMouseScrollMulti();
         }
     }
 
@@ -326,23 +159,7 @@ public static class ScrollPatches
         [PatchPostfix]
         public static void Postfix(TasksPanel __instance)
         {
-            var keyScroller = __instance._scrollRect.GetOrAddComponent<KeyScroller>();
-            keyScroller.Init(__instance._scrollRect);
-        }
-    }
-
-    public class KeyScroller : MonoBehaviour
-    {
-        ScrollRect _scrollRect;
-
-        public void Init(ScrollRect scrollRect)
-        {
-            _scrollRect = scrollRect;
-        }
-
-        public void Update()
-        {
-            HandleInput(_scrollRect);
+            __instance._scrollRect.GetOrAddComponent<KeyScrollListener>();
         }
     }
 
@@ -358,16 +175,14 @@ public static class ScrollPatches
         [PatchPostfix]
         public static void Postfix(NotesTask __instance, Quest quest)
         {
-            void OnTaskSelected(bool open)
-            {
-                LastQuestId = open ? quest.Id : null;
-            }
+            string questId = quest.Id;
+            UnityAction<bool> onTaskSelected = new Action<bool>(open => LastQuestId = open ? questId : null);
 
             Toggle toggle = __instance.GetComponent<Toggle>();
-            toggle.onValueChanged.AddListener(OnTaskSelected);
-            __instance.R().UI.AddDisposable(() => toggle.onValueChanged.RemoveListener(OnTaskSelected));
+            toggle.onValueChanged.AddListener(onTaskSelected);
+            __instance.UI.OnDispose(() => toggle.onValueChanged.RemoveListener(onTaskSelected));
 
-            if (quest.Id == LastQuestId)
+            if (questId == LastQuestId)
             {
                 toggle.isOn = true;
             }

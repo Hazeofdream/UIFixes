@@ -2,18 +2,22 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using Comfort.Common;
 using Diz.LanguageExtensions;
 using EFT.Builds;
 using EFT.InventoryLogic;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
+// The game itself can load revolvers and barrel-only weapons from the menu, but it doesn't show the option on weapons.
+// Weapons with other internal magazines need all of this.
 public static class InternalMagPatches
 {
-    public static bool InLoadAmmoByType = false;
+    private static bool InLoadAmmoByType = false;
 
     public static void Enable()
     {
@@ -22,8 +26,22 @@ public static class InternalMagPatches
 
         new AddLoadAmmoPatch().Enable();
         new LoadAmmoIsActivePatch().Enable();
+        new LoadAmmoIsInteractivePatch().Enable();
+        new LoadAmmoSubInteractionsPatch().Enable();
 
         new UnloadChamberTooPatch().Enable();
+    }
+
+    // The magazine inside the weapon, if ammo can be loaded into it there. The game takes care of revolvers.
+    private static Magazine GetInternalMagazine(Weapon weapon)
+    {
+        if (weapon == null || !weapon.SupportsInternalReload)
+        {
+            return null;
+        }
+
+        Magazine magazine = weapon.GetCurrentMagazine();
+        return magazine is CylinderMagazine ? null : magazine;
     }
 
     public class InternalReloadApplyItemPatch : ModulePatch
@@ -60,9 +78,10 @@ public static class InternalMagPatches
         }
 
         [PatchPostfix]
-        public static async Task Postfix(Task __result)
+        public static async void Postfix(Il2CppSystem.Threading.Tasks.Task __result)
         {
-            await __result;
+            // Unlike awaiting the task itself, this doesn't throw
+            await Task.WhenAny(__result.AsManaged());
             InLoadAmmoByType = false;
         }
     }
@@ -71,28 +90,32 @@ public static class InternalMagPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.DeclaredProperty(typeof(Weapon), nameof(Weapon.ItemInteractionButtons)).GetMethod;
+            return AccessTools.DeclaredPropertyGetter(typeof(Weapon), nameof(Weapon.ItemInteractionButtons));
         }
 
         [PatchPostfix]
-        public static void Postfix(Weapon __instance, ref IEnumerable<EItemInfoButton> __result)
+        public static void Postfix(Weapon __instance, ref Il2CppSystem.Collections.Generic.IEnumerable<EItemInfoButton> __result)
         {
-            if (__instance.SupportsInternalReload || __instance.ReloadMode == Weapon.EReloadMode.OnlyBarrel)
+            Weapon.EReloadMode reloadMode = __instance.ReloadMode;
+            if (reloadMode == Weapon.EReloadMode.ExternalMagazine)
             {
-                if (Settings.LoadAmmoOnInternalMags.Value && !Plugin.InRaid())
-                {
-                    __result = __result.Append(EItemInfoButton.LoadAmmo);
-                }
+                return;
+            }
+
+            List<EItemInfoButton> buttons = [.. __result];
+
+            if (Settings.LoadAmmoOnInternalMags.Value && !Plugin.InRaid())
+            {
+                buttons.Add(EItemInfoButton.LoadAmmo);
             }
 
             // Also hide permanently disabled load/reload buttons
-            if (__instance.ReloadMode != Weapon.EReloadMode.ExternalMagazine && __instance.ReloadMode != Weapon.EReloadMode.ExternalMagazineWithInternalReloadSupport)
+            if (reloadMode != Weapon.EReloadMode.ExternalMagazineWithInternalReloadSupport && !Settings.ShowReloadOnInternalMags.Value)
             {
-                if (!Settings.ShowReloadOnInternalMags.Value)
-                {
-                    __result = __result.Where(b => b != EItemInfoButton.Reload && b != EItemInfoButton.Load);
-                }
+                buttons.RemoveAll(b => b is EItemInfoButton.Reload or EItemInfoButton.Load);
             }
+
+            __result = buttons.ToIl2CppList();
         }
     }
 
@@ -111,18 +134,79 @@ public static class InternalMagPatches
                 return true;
             }
 
-            if (selectedItem is Weapon weapon && weapon.SupportsInternalReload)
+            // Presets don't work on cylinders, GetInternalMagazine skips them as well
+            Magazine magazine = selectedItem is Weapon weapon ? GetInternalMagazine(weapon) : selectedItem as Magazine;
+            if (magazine is null or CylinderMagazine)
             {
-                __result = weapon.GetCurrentMagazine();
-                return false;
-            }
-            else if (selectedItem is Magazine)
-            {
-                __result = selectedItem;
-                return false;
+                return true;
             }
 
-            return true;
+            __result = magazine;
+            return false;
+        }
+    }
+
+    public class LoadAmmoIsInteractivePatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.Method(typeof(ItemContextInteractionsSwitcher), nameof(ItemContextInteractionsSwitcher.IsInteractive));
+        }
+
+        [PatchPrefix]
+        public static bool Prefix(ItemContextInteractionsSwitcher __instance, EItemInfoButton button, ref IResult __result)
+        {
+            if (button != EItemInfoButton.LoadAmmo)
+            {
+                return true;
+            }
+
+            Magazine magazine = GetInternalMagazine(__instance.Weapon);
+            if (magazine == null)
+            {
+                return true;
+            }
+
+            if (__instance.PlayerBusy)
+            {
+                __result = new FailedResult("Inventory/PlayerIsBusy", 0);
+            }
+            else if (magazine.Cartridges.Count >= magazine.Cartridges.MaxCount)
+            {
+                __result = new FailedResult("InventoryError/You can't load ammo into this item", 0);
+            }
+            else
+            {
+                __result = SuccessfulResult.New;
+            }
+
+            return false;
+        }
+    }
+
+    public class LoadAmmoSubInteractionsPatch : ModulePatch
+    {
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.DeclaredMethod(typeof(BaseInventoryItemContextInteractions), nameof(BaseInventoryItemContextInteractions.CreateSubInteractions));
+        }
+
+        [PatchPrefix]
+        public static bool Prefix(BaseInventoryItemContextInteractions __instance, EItemInfoButton parentInteraction, ISubInteractionsWrapper subInteractionsWrapper)
+        {
+            if (parentInteraction != EItemInfoButton.LoadAmmo)
+            {
+                return true;
+            }
+
+            Magazine magazine = GetInternalMagazine(__instance.ItemContext.Item as Weapon);
+            if (magazine == null)
+            {
+                return true;
+            }
+
+            subInteractionsWrapper.SetSubInteractions(new LoadMagContextInteractions(magazine, __instance.ItemContext, __instance.ItemUiContext));
+            return false;
         }
     }
 
@@ -134,7 +218,7 @@ public static class InternalMagPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(ItemUiContext __instance, ItemContext itemContext, InventoryController ____inventoryController)
+        public static void Postfix(ItemUiContext __instance, ItemContext itemContext)
         {
             if (itemContext.Item is not Weapon weapon || !weapon.SupportsInternalReload)
             {
@@ -149,7 +233,11 @@ public static class InternalMagPatches
 
             var equipmentBlocked = itemContext.ViewType == EItemViewType.InventoryDuringMatching;
 
-            __instance.WaitOneFrame(() => BarrelOnlyPatches.UnloadAmmoPatch.UnloadChamber(chamber, ____inventoryController, equipmentBlocked).HandleExceptions());
+            __instance.WaitOneFrame(Il2CppHelper.Once(() =>
+            {
+                List<Slot> chambers = [chamber];
+                __instance._inventoryController.UnloadSlots(chambers.ToIl2CppList(), equipmentBlocked).HandleExceptions();
+            }));
         }
     }
 }

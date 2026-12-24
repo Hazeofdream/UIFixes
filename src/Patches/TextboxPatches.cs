@@ -1,7 +1,7 @@
 using System.Reflection;
 using EFT.InputSystem;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 
 namespace UIFixes;
@@ -15,6 +15,9 @@ public static class TextboxPatches
 
     public class SuppressAlphanumericCommandsPatch : ModulePatch
     {
+        private static int CheckedFrame = -1;
+        private static bool TextboxActive;
+
         protected override MethodBase GetTargetMethod()
         {
             return AccessTools.DeclaredMethod(typeof(InputKey), nameof(InputKey.Update));
@@ -33,12 +36,21 @@ public static class TextboxPatches
                 return true;
             }
 
-            if (!Plugin.TextboxActive())
+            // This runs for every key on every frame
+            int frame = Time.frameCount;
+            if (CheckedFrame != frame)
+            {
+                CheckedFrame = frame;
+                TextboxActive = Plugin.TextboxActive();
+            }
+
+            if (!TextboxActive)
             {
                 return true;
             }
 
-            __instance.Press = InputManager.UpdateInputMatrix[0, (int)__instance.Press];
+            // What the game does for a key that isn't pressed
+            __instance.Press = __instance.Press is EKeyPress.Down or EKeyPress.Hold ? EKeyPress.Up : EKeyPress.None;
             return false;
         }
     }

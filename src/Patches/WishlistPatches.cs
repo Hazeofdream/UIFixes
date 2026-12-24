@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Comfort.Common;
@@ -8,7 +7,9 @@ using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
+using UnityEngine;
 
 namespace UIFixes;
 
@@ -28,6 +29,7 @@ public static class WishlistPatches
         new GridItemViewWishlistPatch().Enable();
     }
 
+    // Everything that checks the wishlist comes here for items that aren't manually wishlisted
     public class IsInWishlistPatch : ModulePatch
     {
         public static Item ItemToCheck = null;
@@ -36,7 +38,7 @@ public static class WishlistPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(WishlistManager), nameof(WishlistManager.IsInWishlist));
+            return AccessTools.Method(typeof(WishlistManager), nameof(WishlistManager.IsInHideoutQolWishlist));
         }
 
         [PatchPrefix]
@@ -46,20 +48,14 @@ public static class WishlistPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(WishlistManager __instance, ref EWishlistGroup group, ref bool __result)
+        public static void Postfix(ref bool __result)
         {
             InPatch = false;
 
             var itemToCheck = ItemToCheck;
             ItemToCheck = null;
 
-            if (!Settings.AutoWishlistCheckFiR.Value || itemToCheck == null || group != EWishlistGroup.Hideout)
-            {
-                return;
-            }
-
-            // If its in this dictionary, it's manually wishlisted
-            if (__instance._userItems.ContainsKey(itemToCheck.TemplateId))
+            if (!Settings.AutoWishlistCheckFiR.Value || itemToCheck == null || !__result)
             {
                 return;
             }
@@ -74,15 +70,15 @@ public static class WishlistPatches
         {
             if (!FiRRequired.HasValue)
             {
-                var hideout = Singleton<HideoutRepresentation>.Instance;
+                var areaDatas = Singleton<HideoutRepresentation>.Instance?.AreaDatas?.ToManagedList() ?? [];
 
                 // Find the first ItemRequirement and assume all the others are the same
-                foreach (var areaData in hideout?.AreaDatas ?? [])
+                foreach (var areaData in areaDatas)
                 {
-                    var stages = areaData?.Template?.Stages ?? [];
+                    var stages = areaData?.Template?.Stages?.ToManagedDictionary() ?? [];
                     foreach (var stage in stages.Values)
                     {
-                        foreach (var requirement in stage.Requirements ?? [])
+                        foreach (var requirement in stage.Requirements?.Data?.ToManagedList() ?? [])
                         {
                             // Not counting money, since that's never FIR
                             if (requirement is ItemRequirement itemRequirement && itemRequirement.Item is not Money)
@@ -106,42 +102,41 @@ public static class WishlistPatches
 
     public class AreaDatasPatch : ModulePatch
     {
+        // Every item in view checks the wishlist, so only do this once per frame
+        private static Il2CppSystem.Collections.Generic.List<AreaData> VisibleAreas;
+        private static int VisibleAreasFrame = -1;
+
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Property(typeof(HideoutRepresentation), nameof(HideoutRepresentation.AreaDatas)).GetMethod;
+            return AccessTools.PropertyGetter(typeof(HideoutRepresentation), nameof(HideoutRepresentation.AreaDatas));
         }
 
         [PatchPostfix]
-        public static void Postfix(ref List<AreaData> __result)
+        public static void Postfix(ref Il2CppSystem.Collections.Generic.List<AreaData> __result)
         {
             if (!InPatch || Settings.AutoWishlistUpgrades.Value != AutoWishlistBehavior.Visible)
             {
                 return;
             }
 
-            __result = [.. __result.Where(IsVisible)];
+            if (VisibleAreasFrame != Time.frameCount)
+            {
+                VisibleAreas = __result.ToManagedList().Where(IsVisible).ToIl2CppList();
+                VisibleAreasFrame = Time.frameCount;
+            }
+
+            __result = VisibleAreas;
         }
 
         // This logic copied from AreaWorldPanel.SetInfo(), which determines if the area icon is rendered in the hideout world
         private static bool IsVisible(AreaData data)
         {
-            InPatch = false; // In this particular level of hell, I have to disable the RequirementsPatch below so I can get the unfiltered requirements
-
-            var areaRequirements = data.NextStage.Requirements.OfType<AreaRequirement>();
-
-            bool visible = true;
-            if (!areaRequirements.All(r => r.Fulfilled) && data.CurrentLevel < 1)
+            if (data.CurrentLevel < 1 && data.NextStage.Requirements.Data.ToManagedList().Any(r => r is AreaRequirement && !r.Fulfilled))
             {
-                visible = false;
-            }
-            else
-            {
-                visible = data.Requirements.All(r => r.Fulfilled);
+                return false;
             }
 
-            InPatch = true;
-
-            return visible;
+            return data.Requirements.Data.ToManagedList().All(r => r.Fulfilled);
         }
     }
 
@@ -149,29 +144,16 @@ public static class WishlistPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(RelatedRequirements), nameof(RelatedRequirements.GetEnumerator));
+            return AccessTools.Method(typeof(WishlistManager), nameof(WishlistManager.IgnoreAreaWithUnfulfilledNonItemRequirement));
         }
 
-        [PatchPostfix] // This is a postfix to avoid conflicting with HIP
-        public static void Postfix(ref IEnumerator<Requirement> __result)
+        // The autowishlist feature will skip areas if there is an unfulfilled area or rep requirement
+        [PatchPostfix]
+        public static void Postfix(ref bool __result)
         {
-            if (Settings.AutoWishlistUpgrades.Value == AutoWishlistBehavior.Normal || !InPatch)
+            if (InPatch && Settings.AutoWishlistUpgrades.Value != AutoWishlistBehavior.Normal)
             {
-                return;
-            }
-
-            // The autowishlist feature will skip over the returned items if there is an unfulfilled area or rep requirement. Just remove all those
-            __result = FilterNonItemRequirements(__result).GetEnumerator();
-        }
-
-        private static IEnumerable<Requirement> FilterNonItemRequirements(IEnumerator<Requirement> enumerator)
-        {
-            while (enumerator.MoveNext())
-            {
-                if (enumerator.Current is ItemRequirement)
-                {
-                    yield return enumerator.Current;
-                }
+                __result = false;
             }
         }
     }

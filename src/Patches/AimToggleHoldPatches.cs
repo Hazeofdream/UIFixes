@@ -1,6 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using Comfort.Common;
 using EFT;
@@ -9,7 +7,7 @@ using EFT.Settings;
 using EFT.Settings.Game;
 using EFT.UI;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -17,8 +15,6 @@ public static class AimToggleHoldPatches
 {
     public static void Enable()
     {
-        new AddTwoKeyStatesPatch().Enable();
-        new AddOneKeyStatesPatch().Enable();
         new UpdateInputPatch().Enable();
 
         new ForceTacticalModePatch().Enable();
@@ -32,56 +28,6 @@ public static class AimToggleHoldPatches
         Settings.ToggleOrHoldGoggles.SettingChanged += OnSettingChanged;
     }
 
-    public class AddTwoKeyStatesPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.GetDeclaredConstructors(typeof(ToggleInputKeyCombination)).Single();
-        }
-
-        [PatchPostfix]
-        public static void Postfix(ToggleInputKeyCombination __instance, EGameKey gameKey)
-        {
-            if (!ToggleHold.IsEnabled(gameKey))
-            {
-                return;
-            }
-
-            __instance.States =
-            [
-                .. __instance.States,
-                new ToggleHoldIdleState(__instance),
-                new ToggleHoldClickOrHoldState(__instance),
-                new ToggleHoldHoldState(__instance)
-            ];
-        }
-    }
-
-    public class AddOneKeyStatesPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.GetDeclaredConstructors(typeof(InputKeyCombination)).Single();
-        }
-
-        [PatchPostfix]
-        public static void Postfix(ToggleInputKeyCombination __instance, EGameKey gameKey)
-        {
-            if (!ToggleHold.IsEnabled(gameKey))
-            {
-                return;
-            }
-
-            __instance.States =
-            [
-                .. __instance.States,
-                new ToggleHoldIdleState(__instance),
-                new ToggleHoldClickOrHoldState(__instance),
-                new ToggleHoldHoldState(__instance)
-            ];
-        }
-    }
-
     public class UpdateInputPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
@@ -90,15 +36,16 @@ public static class AimToggleHoldPatches
         }
 
         [PatchPrefix]
-        public static void Prefix(InputKeyCombination __instance, ref List<IGameKey> inputKeys)
+        public static void Prefix(InputKeyCombination __instance, ref Il2CppSystem.Collections.Generic.List<IGameKey> inputKeys)
         {
             // BSG implemented tactical as an entirely new abomination, so I have to disable the "release tactical" 
             if (__instance.GameKey == EGameKey.ReleaseTactical && ToggleHold.IsEnabled(EGameKey.Tactical))
             {
-                inputKeys = [];
+                // The game treats null like an empty list: the key does nothing
+                inputKeys = null;
 
                 // Force BSG's tactical mode to "press"
-                Singleton<SettingsManager>.Instance.Game.Settings.TacticalInputMode.SetValue(GameSettingsGroup.ETacticalInputMode.Press);
+                SetTacticalInputMode(GameSettingsGroup.ETacticalInputMode.Press);
             }
         }
 
@@ -107,8 +54,28 @@ public static class AimToggleHoldPatches
         {
             if (ToggleHold.IsEnabled(__instance.GameKey))
             {
+                AddStates(__instance);
                 __instance.ChangeState((InputKeyCombination.EKeyState)ToggleHoldState.Idle);
             }
+        }
+
+        // Every key combination comes through UpdateInput before it can be used, and again whenever a setting or a quickbind changes
+        private static void AddStates(InputKeyCombination keyCombination)
+        {
+            if (keyCombination.States.Length > (int)ToggleHoldState.Idle)
+            {
+                return;
+            }
+
+            InputKeyCombination.KeyCombinationState[] states =
+            [
+                .. keyCombination.States,
+                new ToggleHoldIdleState(keyCombination),
+                new ToggleHoldClickOrHoldState(keyCombination),
+                new ToggleHoldHoldState(keyCombination)
+            ];
+
+            keyCombination.States = states;
         }
     }
 
@@ -117,15 +84,16 @@ public static class AimToggleHoldPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Property(typeof(FirearmHandsInputTranslator), nameof(FirearmHandsInputTranslator.IsPressTacticalInteraction)).SetMethod;
+            return AccessTools.Method(typeof(FirearmHandsInputTranslator), nameof(FirearmHandsInputTranslator.TranslateCommand));
         }
 
         [PatchPrefix]
-        public static void Prefix(ref bool value)
+        public static void Prefix(ECommand command)
         {
-            if (ToggleHold.IsEnabled(EGameKey.Tactical))
+            // This command flips the mode, so start from hold to have it end up at press
+            if (command == ECommand.ToggleTacticalInteraction && ToggleHold.IsEnabled(EGameKey.Tactical))
             {
-                value = true;
+                SetTacticalInputMode(GameSettingsGroup.ETacticalInputMode.Hold);
             }
         }
     }
@@ -140,20 +108,24 @@ public static class AimToggleHoldPatches
         }
 
         [PatchPrefix]
-        public static void Prefix(ref ECommand command, GamePlayerOwner ____owner)
+        public static void Prefix(ActionPanel __instance, ref ECommand command)
         {
-            if (command == ECommand.BeginInteracting && ____owner != null && ____owner.Player.CurrentManagedState is PlantPlayerState)
+            if (command == ECommand.BeginInteracting && __instance._owner != null && __instance._owner.Player.CurrentManagedState is PlantPlayerState)
             {
                 command = ECommand.EndInteracting;
             }
         }
     }
 
+    private static void SetTacticalInputMode(GameSettingsGroup.ETacticalInputMode mode)
+    {
+        Singleton<SettingsManager>.Instance.Game.Settings.TacticalInputMode.SetValue(mode);
+    }
 
     private static void OnSettingChanged(object sender, EventArgs args)
     {
         // Force BSG's tactical mode to "press"
-        Singleton<SettingsManager>.Instance.Game.Settings.TacticalInputMode.SetValue(GameSettingsGroup.ETacticalInputMode.Press);
+        SetTacticalInputMode(GameSettingsGroup.ETacticalInputMode.Press);
 
         // Will "save" control settings, running InputKeyCombination.UpdateInput, which will set (or unset) toggle/hold behavior
         Singleton<SettingsManager>.Instance.Control.Controller.UpdateBindings();

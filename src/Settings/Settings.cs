@@ -1,10 +1,12 @@
 ﻿using System.Collections.Generic;
 using System.Linq;
-using BepInEx.Bootstrap;
 using BepInEx.Configuration;
+using BepInEx.Unity.IL2CPP;
 using UnityEngine;
 
 namespace UIFixes;
+
+using KeyboardShortcut = BepInEx.Unity.IL2CPP.Configuration.KeyboardShortcut;
 
 internal partial class Settings
 {
@@ -144,10 +146,7 @@ internal partial class Settings
     public static ConfigEntry<bool> ShowGPCurrency { get; set; }
 
     // Trading
-    public static ConfigEntry<bool> AutoSwitchTrading { get; set; }
     public static ConfigEntry<bool> DailyQuestIcon { get; set; }
-    public static ConfigEntry<bool> HandOverQuestItemsIcon { get; set; }
-    public static ConfigEntry<bool> QuestHandOverQuestItemsIcon { get; set; }
     public static ConfigEntry<bool> RememberLastTrader { get; set; }
     public static ConfigEntry<bool> ShowOutOfStockCheckbox { get; set; }
     public static ConfigEntry<KeyboardShortcut> PurchaseAllKeybind { get; set; }
@@ -184,6 +183,12 @@ internal partial class Settings
     public static ConfigEntry<bool> PerItemContainerPositions { get; set; }
     public static ConfigEntry<bool> HighlightPrioritizedWindowBorder { get; set; }
 
+    // Remembered choices, not shown in the settings menu
+    public const int NothingRemembered = -1;
+    public static ConfigEntry<bool> LastShowOutOfStock { get; set; }
+    public static ConfigEntry<int> LastAutoselectSimilar { get; set; }
+    public static ConfigEntry<int> LastRepairer { get; set; }
+
     public static List<ConfigEntryBase> AllConfigs = [];
 
     public static IEnumerable<ConfigEntryBase> SyncedConfigs()
@@ -198,7 +203,7 @@ internal partial class Settings
     {
         var configEntries = AllConfigs;
 
-        ConfigManager = Chainloader.PluginInfos["com.bepis.bepinex.configurationmanager"].Instance as ConfigurationManager.ConfigurationManager;
+        ConfigManager = IL2CPPChainloader.Instance.Plugins["com.bepis.bepinex.configurationmanager"].Instance as ConfigurationManager.ConfigurationManager;
 
         // Interface
         configEntries.Add(KeepMessagesOpen = config.Bind(
@@ -370,7 +375,7 @@ internal partial class Settings
             "Queue Held Inputs",
             true,
             new ConfigDescription(
-                "Certain actions will occur as soon as the current action is complete when holding the button. Works for Aim, Reload, and Sprint. Requires that they are set to Press or Continuous (or Toggle/Hold is enabled)",
+                "Certain actions will occur as soon as the current action is complete when holding the button. Works for Aim and Reload; the game already does this for Sprint. Requires that they are set to Press or Continuous (or Toggle/Hold is enabled)",
                 null,
                 new ConfigurationManagerAttributes { })));
 
@@ -579,7 +584,7 @@ internal partial class Settings
             "Enable Home/End Keys",
             true,
             new ConfigDescription(
-                "Use the Home and End keys to scroll to the top and bottom of inventories",
+                "Use the Home and End keys to scroll to the top and bottom of the hideout and task list. The game does this itself everywhere else",
                 null,
                 new ConfigurationManagerAttributes { })));
 
@@ -588,7 +593,7 @@ internal partial class Settings
             "Rebind PageUp/PageDown (requires restart)",
             true,
             new ConfigDescription(
-                "Change PageUp and PageDown to scroll up and down one page",
+                "Use PageUp and PageDown to scroll up and down one page in the hideout and task list. The game does this itself everywhere else",
                 null,
                 new ConfigurationManagerAttributes { })));
 
@@ -1196,39 +1201,12 @@ internal partial class Settings
                 new ConfigurationManagerAttributes { })));
 
         // Trading
-        configEntries.Add(AutoSwitchTrading = config.Bind(
-            Section.Trading,
-            "Autoswitch Buy/Sell when Trading",
-            true,
-            new ConfigDescription(
-                "Click a trader's item, switch to buy mode. Control-click your item, switch to sell mode.",
-                null,
-                new ConfigurationManagerAttributes { })));
-
         configEntries.Add(DailyQuestIcon = config.Bind(
             Section.Trading,
             "Show Daily Quest Icon on Traders",
             true,
             new ConfigDescription(
                 "When a trader only has new operational quests, show a different icon than when they have new quests",
-                null,
-                new ConfigurationManagerAttributes { })));
-
-        configEntries.Add(HandOverQuestItemsIcon = config.Bind(
-            Section.Trading,
-            "Show Hand Over Items Icon on Traders",
-            true,
-            new ConfigDescription(
-                "Show a new icon on traders when you have quest items in your stash to hand over",
-                null,
-                new ConfigurationManagerAttributes { })));
-
-        configEntries.Add(QuestHandOverQuestItemsIcon = config.Bind(
-            Section.Trading,
-            "Show Hand Over Items Icon on Quests",
-            true,
-            new ConfigDescription(
-                "Show a new icon on the trader's quest list when you have quest items in your stash to hand over",
                 null,
                 new ConfigurationManagerAttributes { })));
 
@@ -1463,6 +1441,35 @@ internal partial class Settings
                 "Outline the prioritized window with yellow",
                 null,
                 new ConfigurationManagerAttributes { })));
+
+        // The last choices made in the game's own windows, hidden from the settings menu.
+        // PlayerPrefs can't hold them: SPT replaces its native functions, and the interop class then fails to load
+        configEntries.Add(LastShowOutOfStock = config.Bind(
+            Section.Remembered,
+            "Show Out of Stock",
+            true,
+            new ConfigDescription(
+                "Whether traders show out of stock items",
+                null,
+                new ConfigurationManagerAttributes { Browsable = false })));
+
+        configEntries.Add(LastAutoselectSimilar = config.Bind(
+            Section.Remembered,
+            "Autoselect Similar",
+            NothingRemembered,
+            new ConfigDescription(
+                "Whether autoselect similar was on in the add offer window (0 or 1), or -1 if not remembered",
+                null,
+                new ConfigurationManagerAttributes { Browsable = false })));
+
+        configEntries.Add(LastRepairer = config.Bind(
+            Section.Remembered,
+            "Repairer",
+            NothingRemembered,
+            new ConfigDescription(
+                "The position in the list of the repairer that was used last, or -1 if not remembered",
+                null,
+                new ConfigurationManagerAttributes { Browsable = false })));
 
         RecalcOrder(configEntries);
 

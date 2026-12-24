@@ -1,9 +1,10 @@
+using System;
 using System.Reflection;
 using AnimationEventSystem;
 using EFT;
 using EFT.ItemInHandSubsystem;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 
 namespace UIFixes;
 
@@ -15,9 +16,9 @@ public class CompassGogglesPatch : ModulePatch
     }
 
     [PatchPrefix]
-    public static bool Prefix(Player __instance, ILeftHandController ____leftHandController)
+    public static bool Prefix(Player __instance)
     {
-        if (____leftHandController.IsUsing)
+        if (__instance._leftHandController.IsUsing)
         {
             __instance.RemoveLeftHandItem();
 
@@ -27,25 +28,33 @@ public class CompassGogglesPatch : ModulePatch
                 itemHandsController.SetCompassState(false);
             }
 
-            if (____leftHandController is LeftHandController leftHandController)
+            if (__instance._leftHandController is LeftHandController leftHandController)
             {
-                Continuation continuation = new(__instance, leftHandController);
-                leftHandController._events.OnActionEndedEvent += continuation.Continue;
+                Player player = __instance;
+                ILeftHandInteractionEvents events = leftHandController._events;
+
+                Action<IAnimatorEventParameter> continuation = null;
+                continuation = _ =>
+                {
+                    if (player == null)
+                    {
+                        return;
+                    }
+
+                    events.OnActionEndedEvent -= continuation;
+                    player.ToggleGoggles();
+
+                    // Don't keep the raid alive, the game never lets go of a delegate it was given
+                    player = null;
+                    events = null;
+                };
+
+                events.OnActionEndedEvent += continuation;
             }
 
             return false;
         }
 
         return true;
-    }
-
-    private class Continuation(Player player, LeftHandController leftHandController)
-    {
-        public void Continue(IAnimatorEventParameter param)
-        {
-            leftHandController._events.OnActionEndedEvent -= this.Continue;
-
-            player.ToggleGoggles();
-        }
     }
 }

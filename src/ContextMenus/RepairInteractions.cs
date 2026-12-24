@@ -8,24 +8,37 @@ using EFT.Communications;
 using EFT.InventoryLogic;
 using EFT.Repairing;
 using EFT.UI;
+using Il2CppInterop.Runtime.Injection;
+using SPTushonka.Reflection.Il2Cpp;
 
 namespace UIFixes;
 
-public class RepairInteractions : ContextInteractions<RepairInteractions.ERepairers>
+// Every entry is a dynamic interaction. A menu over an enum of our own would be a new generic type, which IL2CPP can't make
+public class RepairInteractions : BaseEmptyContextInteractions
 {
+    private const string RepairerIdPrefix = "UIFixesRepairerId:";
+
     private readonly RepairController _repairController;
     private readonly int _playerRubles;
     private readonly IEnumerable<IRepairStrategy> _repairStrategies;
     private readonly IEnumerable<IRepairer> _repairers;
 
+    public RepairInteractions(IntPtr pointer) : base(pointer) { }
+
     public RepairInteractions(Item item, ItemUiContext uiContext, int playerRubles) : this([item], uiContext, playerRubles) { }
 
-    public RepairInteractions(IEnumerable<Item> items, ItemUiContext uiContext, int playerRubles) : base(uiContext)
+    public RepairInteractions(IEnumerable<Item> items, ItemUiContext uiContext, int playerRubles) : base(ClassInjector.DerivedConstructorPointer<RepairInteractions>())
     {
+        ClassInjector.DerivedConstructorBody(this);
+        ClassInjector.InvokeBaseConstructor<BaseEmptyContextInteractions>(this, uiContext);
+
         _repairController = uiContext.Session.RepairController;
 
         // Add empty action because otherwise it's null and it pukes on successful repair
-        _repairController.OnSuccessfulRepairChangedEvent += () => { };
+        if (_repairController.OnSuccessfulRepairChangedEventField == null)
+        {
+            _repairController.add_OnSuccessfulRepairChangedEvent(new Action(() => { }));
+        }
 
         _playerRubles = playerRubles;
 
@@ -40,6 +53,11 @@ public class RepairInteractions : ContextInteractions<RepairInteractions.ERepair
 
     private void Load()
     {
+        if (!_repairController.TraderRepairers.Any())
+        {
+            AddDynamicInteraction("UIFixesNoRepairers", "None", null, error: "No repairers?");
+        }
+
         foreach (IRepairer repairer in _repairers)
         {
             double totalKitAmount = 0f;
@@ -98,14 +116,15 @@ public class RepairInteractions : ContextInteractions<RepairInteractions.ERepair
                 dedupedText = text + string.Format("<b><color=#C6C4B2> #{0}</color></b>", dupeCount);
             }
 
-            base.method_2(MakeInteractionId(repairer.RepairerId), dedupedText, () => this.Repair(repairer.RepairerId));
+            string repairerId = repairer.RepairerId;
+            AddDynamicInteraction(MakeInteractionId(repairerId), dedupedText, new Action(() => Repair(repairerId)));
         }
     }
 
     private static bool IsRepairable(Item item)
     {
         return item.GetItemComponent<RepairableComponent>() != null ||
-            (item.TryGetItemComponent(out ArmorHolderComponent armorHolderComponent) && armorHolderComponent.ArmorPlates.Any());
+            (item.GetItemComponent<ArmorHolderComponent>()?.ArmorPlates.Any() ?? false);
     }
 
     private static float GetClampedRepairAmount(IRepairStrategy repairStrategy)
@@ -131,7 +150,7 @@ public class RepairInteractions : ContextInteractions<RepairInteractions.ERepair
             }
 
             repairStrategy.CurrentRepairer = repairer;
-            IResult result = await repairStrategy.RepairItem(repairStrategy.HowMuchRepairScoresCanAccept(), null);
+            IResult result = await repairStrategy.RepairItem(repairStrategy.HowMuchRepairScoresCanAccept(), null).AsManaged();
             if (result.Succeed)
             {
                 anySuccess = true;
@@ -215,37 +234,19 @@ public class RepairInteractions : ContextInteractions<RepairInteractions.ERepair
         return SuccessfulResult.New;
     }
 
-    public override void ExecuteInteractionInternal(ERepairers interaction)
-    {
-    }
-
-    public override bool IsActive(ERepairers button)
-    {
-        return button == ERepairers.None && !_repairController.TraderRepairers.Any();
-    }
-
-    public override IResult IsInteractive(ERepairers button)
-    {
-        return new FailedResult("No repairers?", 0);
-    }
-
     public override bool HasIcons
     {
         get { return false; }
     }
 
-    public enum ERepairers
-    {
-        None
-    }
     private static string MakeInteractionId(string traderId)
     {
-        return "UIFixesRepairerId:" + traderId;
+        return RepairerIdPrefix + traderId;
     }
 
     public static bool IsRepairInteractionId(string id)
     {
-        return id.StartsWith("UIFixesRepairerId:");
+        return id.StartsWith(RepairerIdPrefix);
     }
 }
 
@@ -253,6 +254,6 @@ public static class RepairExtensions
 {
     public static bool IsRepairInteraction(this DynamicContextInteraction interaction)
     {
-        return interaction.Id.StartsWith("UIFixesRepairerId:");
+        return RepairInteractions.IsRepairInteractionId(interaction.Id);
     }
 }

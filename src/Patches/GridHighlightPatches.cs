@@ -1,12 +1,10 @@
-using System.Collections.Generic;
 using System.Reflection;
-using System.Reflection.Emit;
 using Comfort.Common;
 using EFT.InventoryLogic;
 using EFT.UI;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -14,11 +12,22 @@ namespace UIFixes;
 
 public static class GridHighlightPatches
 {
+    private const string BorderName = "NoFitBorder";
+
     public static void Enable()
     {
         new NoFitOutlinePatch().Enable();
         new HideNoFitOutlinePatch().Enable();
-        new SilencePixelPerfectSpriteScalerPatch().Enable();
+        new ResetNoFitOutlinePatch().Enable();
+    }
+
+    private static void HideBorder(GridView gridView)
+    {
+        Transform border = gridView.transform.Find(BorderName);
+        if (border != null)
+        {
+            border.gameObject.SetActive(false);
+        }
     }
 
     public class NoFitOutlinePatch : ModulePatch
@@ -31,29 +40,25 @@ public static class GridHighlightPatches
         }
 
         [PatchPostfix]
-        public static void PatchPostfix(GridView __instance, DragItemContext itemContext, bool preview, Color ___InvalidOperationColor)
+        public static void PatchPostfix(GridView __instance, DragItemContext itemContext, bool preview)
         {
             if (!Settings.NoFitBorder.Value || preview)
             {
                 return;
             }
 
-            var border = __instance.transform.Find("NoFitBorder")?.gameObject;
-            if (!__instance._highlightPanel.IsActive() || __instance._highlightPanel.color != ___InvalidOperationColor)
+            if (!__instance._highlightPanel.IsActive() || __instance._highlightPanel.color != GridView.InvalidOperationColor)
             {
-                if (border != null)
-                {
-                    border.SetActive(false);
-                }
-
+                HideBorder(__instance);
                 return;
             }
 
+            GameObject border = __instance.transform.Find(BorderName)?.gameObject;
             if (border == null)
             {
                 if (Template == null)
                 {
-                    Template = FindTemplate();
+                    Template = CreateTemplate();
                     if (Template == null)
                     {
                         return;
@@ -61,23 +66,16 @@ public static class GridHighlightPatches
                 }
 
                 border = UnityEngine.Object.Instantiate(Template, __instance.transform);
-                border.name = "NoFitBorder";
-
-                // Remove pixel perfect scaler, not needed
-                var scaler = border.GetComponent<PixelPerfectSpriteScaler>();
-                if (scaler != null)
-                {
-                    UnityEngine.Object.Destroy(scaler);
-                }
+                border.name = BorderName;
             }
 
-            IntVec2 xycellSizeStruct = itemContext.Item.CalculateRotatedSize(itemContext.ItemRotation);
+            IntVec2 size = itemContext.Item.CalculateRotatedSize(itemContext.ItemRotation);
             LocationInGrid locationInGrid = __instance.CalculateItemLocation(itemContext);
 
             int minX = locationInGrid.x;
             int minY = locationInGrid.y;
-            int maxX = minX + xycellSizeStruct.X;
-            int maxY = minY + xycellSizeStruct.Y;
+            int maxX = minX + size.X;
+            int maxY = minY + size.Y;
 
             if (minX >= 0 && minX <= __instance.Grid.GridWidth &&
                 minY >= 0 && minY <= __instance.Grid.GridHeight &&
@@ -99,10 +97,10 @@ public static class GridHighlightPatches
             borderRect.sizeDelta = new Vector2((maxX - minX) * 63, (maxY - minY) * 63);
 
             border.GetComponent<Image>().color = Color.red;
-            border.gameObject.SetActive(true);
+            border.SetActive(true);
         }
 
-        private static GameObject FindTemplate()
+        private static GameObject CreateTemplate()
         {
             // Do this once to find a border to copy
             var someItemView = Singleton<CommonUI>.Instance.GetComponentInChildren<ItemView>();
@@ -117,7 +115,20 @@ public static class GridHighlightPatches
                 return null;
             }
 
-            return border.gameObject;
+            // The pixel perfect scaler isn't needed, and it logs an error when it wakes up on a border that is anchored like ours.
+            // It never wakes up inside an inactive object.
+            var holder = new GameObject("UIFixesTemplates");
+            holder.SetActive(false);
+            UnityEngine.Object.DontDestroyOnLoad(holder);
+
+            GameObject template = UnityEngine.Object.Instantiate(border.gameObject, holder.transform);
+            var scaler = template.GetComponent<PixelPerfectSpriteScaler>();
+            if (scaler != null)
+            {
+                UnityEngine.Object.DestroyImmediate(scaler);
+            }
+
+            return template;
         }
     }
 
@@ -125,55 +136,28 @@ public static class GridHighlightPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GridView), nameof(GridView.HideHighlightPanel));
+            return AccessTools.Method(typeof(GridView), nameof(GridView.DisableHighlight));
         }
 
         [PatchPostfix]
         public static void Postfix(GridView __instance)
         {
-            var border = __instance.transform.Find("NoFitBorder");
-            if (border == null)
-            {
-                return;
-            }
-
-            border.gameObject.SetActive(false);
+            HideBorder(__instance);
         }
     }
 
-    public class SilencePixelPerfectSpriteScalerPatch : ModulePatch
+    // The grid may have been closed in the middle of a drag
+    public class ResetNoFitOutlinePatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(PixelPerfectSpriteScaler), nameof(PixelPerfectSpriteScaler.Awake));
+            return AccessTools.Method(typeof(GridView), nameof(GridView.Show));
         }
 
-        [PatchTranspiler]
-        public static IEnumerable<CodeInstruction> Transpile(IEnumerable<CodeInstruction> instructions)
+        [PatchPostfix]
+        public static void Postfix(GridView __instance)
         {
-            bool skipping = false;
-            foreach (var instruction in instructions)
-            {
-                // Stop skipping when it hits ret
-                if (skipping && instruction.opcode == OpCodes.Ret)
-                {
-                    skipping = false;
-                }
-
-                if (skipping)
-                {
-                    continue;
-                }
-
-                // Start skipping when it calls ldstr
-                if (instruction.opcode == OpCodes.Ldstr)
-                {
-                    skipping = true;
-                    continue;
-                }
-
-                yield return instruction;
-            }
+            HideBorder(__instance);
         }
     }
 }

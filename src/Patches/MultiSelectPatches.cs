@@ -15,11 +15,13 @@ using EFT.UI.DragAndDrop;
 using EFT.UI.Insurance;
 using EFT.UI.Ragfair;
 using HarmonyLib;
-using SPT.Reflection.Patching;
-using SPT.Reflection.Utils;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
+using SPTushonka.Reflection.Utils;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using Grid = EFT.InventoryLogic.Grid;
 
 namespace UIFixes;
 
@@ -59,7 +61,6 @@ public static class MultiSelectPatches
         new BeginDragPatch().Enable();
         new EndDragPatch().Enable();
         new DeselectOnLockPatch().Enable();
-        new SelectAllPatch().Enable();
 
         // Workarounds
         new DisableSplitPatch().Enable();
@@ -79,7 +80,6 @@ public static class MultiSelectPatches
         // GridView
         new GridViewCanAcceptPatch().Enable();
         new GridViewAcceptItemPatch().Enable();
-        new GridViewPickTargetPatch().Enable();
         new GridViewDisableHighlightPatch().Enable();
         new GridViewClearTooltipPatch().Enable();
 
@@ -112,13 +112,13 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(CommonUI), nameof(CommonUI.Awake));
+            return AccessTools.DeclaredMethod(typeof(CommonUI), nameof(CommonUI.Awake));
         }
 
         [PatchPostfix]
         public static void Postfix(CommonUI __instance)
         {
-            Settings.EnableMultiSelect.Bind(enabled =>
+            __instance.OnDestroyed(Settings.EnableMultiSelect.Bind(enabled =>
             {
                 if (enabled)
                 {
@@ -132,9 +132,9 @@ public static class MultiSelectPatches
                 __instance.TransferItemsInRaidScreen.GetOrAddComponent<DrawMultiSelect>().enabled = enabled;
                 __instance.TransferItemsScreen.GetOrAddComponent<DrawMultiSelect>().enabled = enabled;
                 __instance.ScavengerInventoryScreen.GetOrAddComponent<DrawMultiSelect>().enabled = enabled;
-            });
+            }));
 
-            Settings.ShowMultiSelectDebug.Bind(enabled =>
+            __instance.OnDestroyed(Settings.ShowMultiSelectDebug.Bind(enabled =>
             {
                 if (enabled)
                 {
@@ -145,7 +145,7 @@ public static class MultiSelectPatches
                     var debug = Singleton<PreloaderUI>.Instance.GetComponent<MultiSelectDebug>();
                     UnityEngine.Object.Destroy(debug);
                 }
-            });
+            }));
         }
     }
 
@@ -153,19 +153,19 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(MenuUI), nameof(MenuUI.Awake));
+            return AccessTools.DeclaredMethod(typeof(MenuUI), nameof(MenuUI.Awake));
         }
 
         [PatchPostfix]
         public static void Postfix(MenuUI __instance)
         {
-            Settings.EnableMultiSelect.Bind(enabled =>
+            __instance.OnDestroyed(Settings.EnableMultiSelect.Bind(enabled =>
             {
                 __instance.TraderScreensGroup.transform.Find("TraderDealScreen").gameObject.GetOrAddComponent<DrawMultiSelect>().enabled = enabled;
                 __instance.HideoutMannequinEquipmentScreen.GetOrAddComponent<DrawMultiSelect>().enabled = enabled;
                 __instance.HideoutCircleOfCultistsScreen.GetOrAddComponent<DrawMultiSelect>().enabled = enabled;
                 __instance.HideoutAreaTransferItemsScreen.GetOrAddComponent<DrawMultiSelect>().enabled = enabled;
-            });
+            }));
         }
     }
 
@@ -173,11 +173,11 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemView), nameof(ItemView.OnPointerDown));
+            return AccessTools.DeclaredMethod(typeof(ItemView), nameof(ItemView.OnPointerDown));
         }
 
         [PatchPostfix]
-        public static void Postfix(ItemView __instance, PointerEventData eventData, ItemController ___ItemController)
+        public static void Postfix(ItemView __instance, PointerEventData eventData)
         {
             if (!MultiSelect.Enabled || __instance is RagfairNewOfferItemView || __instance is InsuranceItemView)
             {
@@ -193,7 +193,7 @@ public static class MultiSelectPatches
             if (Settings.DefaultSortingTableBind.Value &&
                 shiftDown &&
                 eventData.button == PointerEventData.InputButton.Left &&
-                ___ItemController is InventoryController inventoryController)
+                __instance.ItemController is InventoryController inventoryController)
             {
                 SortingTable sortingTable = inventoryController.Inventory.SortingTable;
                 if (sortingTable != null && sortingTable.IsNotEmpty && !Plugin.InRaid())
@@ -229,14 +229,14 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GridItemView), nameof(GridItemView.OnClick));
+            return AccessTools.DeclaredMethod(typeof(GridItemView), nameof(GridItemView.OnClick));
         }
 
         [PatchPrefix]
         [HarmonyPriority(Priority.Last)] // Run last so that other click handlers run before I potentially clear the multi-select
-        public static bool Prefix(GridItemView __instance, PointerEventData.InputButton button, ItemUiContext ___ItemUiContext, ItemController ___ItemController)
+        public static bool Prefix(GridItemView __instance, PointerEventData.InputButton button)
         {
-            if (!MultiSelect.Active || button != PointerEventData.InputButton.Left || ___ItemUiContext == null || !__instance.IsSearched)
+            if (!MultiSelect.Active || button != PointerEventData.InputButton.Left || __instance.ItemUiContext == null || !__instance.IsSearched)
             {
                 return true;
             }
@@ -247,13 +247,13 @@ public static class MultiSelectPatches
 
             if (ctrlDown && !shiftDown && !altDown)
             {
-                QuickMove(__instance, ___ItemUiContext, ___ItemController);
+                QuickMove(__instance, __instance.ItemUiContext, __instance.ItemController);
                 return false;
             }
 
             if (altDown && !shiftDown && !ctrlDown)
             {
-                MultiSelect.EquipAll(___ItemUiContext, true);
+                MultiSelect.EquipAll(__instance.ItemUiContext, true);
                 return false;
             }
 
@@ -261,7 +261,7 @@ public static class MultiSelectPatches
             {
                 if (Settings.DefaultSortingTableBind.Value)
                 {
-                    QuickMove(__instance, ___ItemUiContext, ___ItemController, true);
+                    QuickMove(__instance, __instance.ItemUiContext, __instance.ItemController, true);
                     return false;
                 }
 
@@ -359,59 +359,11 @@ public static class MultiSelectPatches
         }
     }
 
-    public class SelectAllPatch : ModulePatch
-    {
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.DeclaredMethod(typeof(ItemView), nameof(ItemView.Update));
-        }
-
-        [PatchPostfix]
-        public static void Postfix(ItemView __instance, ItemUiContext ___ItemUiContext)
-        {
-            if (!MultiSelect.Enabled || __instance is not GridItemView gridItemView || !gridItemView.IsSearched)
-            {
-                return;
-            }
-
-            if (!Settings.SelectAllOfTypeKeyBind.Value.IsDown())
-            {
-                return;
-            }
-
-            if (__instance.Item == null || //empty 
-                ___ItemUiContext == null || // UI not initialized
-                ___ItemUiContext.CurrentItemContext != __instance.ItemContext || // different item is under cursor
-                ___ItemUiContext.R().DragItemContext != null) // something is being dragged
-            {
-                return;
-            }
-
-            // Some places have a GridsView, some have one grid
-            GridView[] grids = null;
-            var gridsView = __instance.GetComponentInParent<ContainedGridsView>();
-            if (gridsView != null)
-            {
-                grids = gridsView.GridViews;
-            }
-            else
-            {
-                var grid = __instance.GetComponentInParent<GridView>();
-                if (grid != null)
-                {
-                    grids = [grid];
-                }
-            }
-
-            MultiSelect.SelectAll(__instance.Item.TemplateId, grids);
-        }
-    }
-
     public class ContextActionsPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(BaseItemContextInteractions), nameof(BaseItemContextInteractions.ExecuteInteractionInternal));
+            return AccessTools.DeclaredMethod(typeof(BaseItemContextInteractions), nameof(BaseItemContextInteractions.ExecuteInteractionInternal));
         }
 
         [PatchPrefix]
@@ -461,7 +413,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(BaseInventoryItemContextInteractions), nameof(BaseInventoryItemContextInteractions.ExecuteInteractionInternal));
+            return AccessTools.DeclaredMethod(typeof(BaseInventoryItemContextInteractions), nameof(BaseInventoryItemContextInteractions.ExecuteInteractionInternal));
         }
 
         [PatchPrefix]
@@ -490,7 +442,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(BaseItemContextInteractions), nameof(BaseItemContextInteractions.IsInteractive));
+            return AccessTools.DeclaredMethod(typeof(BaseItemContextInteractions), nameof(BaseItemContextInteractions.IsInteractive));
         }
 
         // Postfix so it only runs on failure and can possibly retain original error
@@ -517,7 +469,7 @@ public static class MultiSelectPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(Item itemToSelect, ItemUiContext itemUiContext, RagfairNewOfferContext ____offerContext)
+        public static void Postfix(AddOfferWindow __instance, Item itemToSelect, ItemUiContext itemUiContext)
         {
             if (itemToSelect == null || !MultiSelect.Active || !MultiSelect.AreSameTemplate())
             {
@@ -527,7 +479,7 @@ public static class MultiSelectPatches
             var taskSerializer = MultiSelect.CreateTaskSerializer(itemUiContext.gameObject);
             taskSerializer.Initialize(
                 MultiSelect.ItemContexts.Where(ic => ic.Item != itemToSelect),
-                ic => ____offerContext.SelectItem(ic.Item));
+                ic => __instance._offerContext.SelectItem(ic.Item));
         }
     }
 
@@ -553,7 +505,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(TradingItemView), nameof(TradingItemView.OnClick));
+            return AccessTools.DeclaredMethod(typeof(TradingItemView), nameof(TradingItemView.OnClick));
         }
 
         [PatchPostfix]
@@ -595,7 +547,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemView), nameof(ItemView.Kill));
+            return AccessTools.DeclaredMethod(typeof(ItemView), nameof(ItemView.Kill));
         }
 
         [PatchPrefix]
@@ -617,7 +569,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemView), nameof(ItemView.OnBeginDrag));
+            return AccessTools.DeclaredMethod(typeof(ItemView), nameof(ItemView.OnBeginDrag));
         }
 
         [PatchPrefix]
@@ -643,7 +595,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemView), nameof(ItemView.OnEndDrag));
+            return AccessTools.DeclaredMethod(typeof(ItemView), nameof(ItemView.OnEndDrag));
         }
 
         [PatchPostfix]
@@ -657,7 +609,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.SetPinLockState));
+            return AccessTools.DeclaredMethod(typeof(ItemManipulator), nameof(ItemManipulator.SetPinLockState));
         }
 
         [PatchPostfix]
@@ -678,7 +630,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GridView), nameof(GridView.MagnifyIfPossible), []);
+            return AccessTools.DeclaredMethod(typeof(GridView), nameof(GridView.MagnifyIfPossible), []);
         }
 
         [PatchPrefix]
@@ -696,7 +648,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.Move));
+            return AccessTools.DeclaredMethod(typeof(ItemManipulator), nameof(ItemManipulator.Move));
         }
 
         [PatchPrefix]
@@ -711,7 +663,7 @@ public static class MultiSelectPatches
             // Move needs a source address. A world item's address can have no parent item.
             if (item is { CurrentAddress: null })
             {
-                __result = new NoPossibleActionsError(item);
+                __result = new OperationResult<MoveResult>(new NoPossibleActionsError(item));
                 return false;
             }
 
@@ -750,7 +702,7 @@ public static class MultiSelectPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.SetPinLockState));
+            return AccessTools.DeclaredMethod(typeof(ItemManipulator), nameof(ItemManipulator.SetPinLockState));
         }
 
         [PatchPostfix]
@@ -767,7 +719,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GridView), nameof(GridView.CanAccept));
+            return AccessTools.DeclaredMethod(typeof(GridView), nameof(GridView.CanAccept));
         }
 
         [PatchPrefix]
@@ -776,9 +728,7 @@ public static class MultiSelectPatches
             DragItemContext itemContext,
             ItemContext targetItemContext,
             ref OperationResult operation,
-            ref bool __result,
-            ItemUiContext ____itemUiContext,
-            ItemController ____itemController)
+            ref bool __result)
         {
             if (InPatch || !MultiSelect.Active)
             {
@@ -789,7 +739,7 @@ public static class MultiSelectPatches
 
             // Reimplementing this in order to control the simulate param. Need to *not* simulate, 
             // then rollback myself in order to test multiple items going in
-            operation = default;
+            operation = new OperationResult();
             __result = false;
 
             HidePreviews();
@@ -801,7 +751,7 @@ public static class MultiSelectPatches
 
             if (targetItemContext != null && !targetItemContext.ModificationAvailable)
             {
-                operation = new Grid.ModificationUnavailable(__instance.Grid);
+                operation = new OperationResult(new Grid.ModificationUnavailable(__instance.Grid));
                 return false;
             }
 
@@ -813,7 +763,7 @@ public static class MultiSelectPatches
             }
 
             LocationInGrid hoveredLocation = __instance.CalculateItemLocation(itemContext);
-            if (itemAddress.Container == __instance.Grid && __instance.Grid.GetItemLocation(item) == hoveredLocation)
+            if (itemAddress.Container.Same(__instance.Grid) && __instance.Grid.GetItemLocation(item) == hoveredLocation)
             {
                 return false;
             }
@@ -843,13 +793,13 @@ public static class MultiSelectPatches
 
                 if (targetItem is SortingTable)
                 {
-                    operation = ____itemUiContext.QuickMoveToSortingTable(selectedItemContext, ____itemController, false /* simulate */);
+                    operation = __instance._itemUiContext.QuickMoveToSortingTable(selectedItemContext, __instance._itemController, false /* simulate */);
                 }
                 else
                 {
                     operation = targetItem != null
-                        ? ____itemController.ExecutePossibleAction(selectedItemContext, targetItem, false /* splitting */, false /* simulate */)
-                        : ____itemController.ExecutePossibleAction(selectedItemContext, hoveredAddress, false /* splitting */, false /* simulate */);
+                        ? __instance._itemController.ExecutePossibleAction(selectedItemContext, targetItem, false /* splitting */, false /* simulate */)
+                        : __instance._itemController.ExecutePossibleAction(selectedItemContext, hoveredAddress, false /* splitting */, false /* simulate */);
                 }
 
                 FindOrigin = null;
@@ -858,7 +808,7 @@ public static class MultiSelectPatches
                 // Moving item to the same place, not a problem. Use a no-op move
                 if (operation.Error is ItemManipulator.ItemAlreadyThereError)
                 {
-                    operation = new(new IgnoreDiscardLimitsResult());
+                    operation = new OperationResult(new IgnoreDiscardLimitsResult());
                 }
 
                 if (__result = operation.Succeeded)
@@ -873,8 +823,9 @@ public static class MultiSelectPatches
                 {
                     if (operation.Error is NoFreeSpaceError noRoomError)
                     {
+                        // GridView.HighlightItemViewPosition has a blacklist of errors it won't show, but it shows other types.
                         // Wrap this error to display it
-                        operation = new(new DisplayableErrorWrapper(noRoomError));
+                        operation = new OperationResult(DisplayableError.Get(noRoomError.ToString(), noRoomError.GetLocalizedDescription()));
                     }
 
                     break;
@@ -912,44 +863,23 @@ public static class MultiSelectPatches
             // result and operation are set to the last one that completed - so success if they all passed, or the first failure
             return false;
         }
-
-        // GridView.HighlightItemViewPosition has a blacklist of errors it won't show, but it shows other types.
-        // Wrapping an error can get past that
-        private class DisplayableErrorWrapper(InventoryError error) : InventoryError
-        {
-            public override string ToString()
-            {
-                return error.ToString();
-            }
-
-            public override string GetLocalizedDescription()
-            {
-                return error.GetLocalizedDescription();
-            }
-        }
     }
 
     public class GridViewAcceptItemPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GridView), nameof(GridView.AcceptItem));
+            return AccessTools.DeclaredMethod(typeof(GridView), nameof(GridView.AcceptItem));
         }
 
         [PatchPrefix]
-        public static bool Prefix(
-            GridView __instance,
-            DragItemContext itemContext,
-            ItemContext targetItemContext,
-            ref Task __result,
-            ItemUiContext ____itemUiContext,
-            ItemController ____itemController)
+        public static bool Prefix(GridView __instance, DragItemContext itemContext, ItemContext targetItemContext, ref Il2CppSystem.Threading.Tasks.Task __result)
         {
             // Need to fully implement AcceptItem for the sorting table - normally that just uses null targetItemContext
             if (InPatch && targetItemContext?.Item is SortingTable)
             {
-                MoveToSortingTable(__instance, itemContext, ____itemUiContext, ____itemController);
-                __result = Task.CompletedTask;
+                MoveToSortingTable(__instance, itemContext, __instance._itemUiContext, __instance._itemController);
+                __result = Il2CppSystem.Threading.Tasks.Task.CompletedTask;
                 return false;
             }
 
@@ -970,19 +900,28 @@ public static class MultiSelectPatches
                 targetItemContext = new DefaultItemContext(__instance.Grid.ParentItem, EItemViewType.Empty);
             }
 
+            bool firstItem = true;
             var serializer = MultiSelect.CreateTaskSerializer(__instance.gameObject);
-            __result = serializer.Initialize(
+            Task task = serializer.Initialize(
                 MultiSelect.SortedItemContexts(itemContext),
                 async selectedItemContext =>
                 {
                     FindOrigin = GetTargetGridAddress(itemContext, selectedItemContext, hoveredAddress);
                     FindVerticalFirst = selectedItemContext.ItemRotation == ItemRotation.Vertical;
 
+                    // Without a target the item goes where the mouse is. That's only for the first one, the others go to the container
+                    if (!firstItem)
+                    {
+                        targetItemContext ??= new DefaultItemContext(__instance.Grid.ParentItem, EItemViewType.Empty) { Searched = true };
+                    }
+
+                    firstItem = false;
+
                     // Depending on a bunch of stuff and special cases for bullets, need to await different things
                     if (!Plugin.InRaid() || selectedItemContext.Item is not Ammo)
                     {
                         using var watcher = NetworkTransactionWatcher.WatchNext();
-                        await __instance.AcceptItem(selectedItemContext, targetItemContext);
+                        await __instance.AcceptItem(selectedItemContext, targetItemContext).AsManaged();
 
                         // I have no way of knowing that AcceptItem succeeded - it doesn't wait
                         // To allow partial success, there will be failures
@@ -996,7 +935,7 @@ public static class MultiSelectPatches
                     }
 
                     // InRaid and dealing with bullets
-                    await __instance.AcceptItem(selectedItemContext, targetItemContext); // Will return immediately
+                    await __instance.AcceptItem(selectedItemContext, targetItemContext).AsManaged(); // Will return immediately
                     if (targetItemContext?.Item is Magazine)
                     {
                         await (LoadMagazinePatch.CurrentTask ?? Task.CompletedTask);
@@ -1017,19 +956,23 @@ public static class MultiSelectPatches
                     }
                 });
 
-            // Setting the fallback after initializing means it only applies after the first item is already moved
-            GridViewPickTargetPatch.FallbackResult = __instance.Grid.ParentItem;
+            __result = Finish(task).ToIl2Cpp();
+            return false;
+        }
 
-            __result.ContinueWith(_ =>
+        private static async Task Finish(Task task)
+        {
+            try
+            {
+                await task;
+            }
+            finally
             {
                 InPatch = false;
                 FindOrigin = null;
                 FindVerticalFirst = false;
                 DisableMerge = false;
-                GridViewPickTargetPatch.FallbackResult = null;
-            });
-
-            return false;
+            }
         }
 
         private static void MoveToSortingTable(GridView gridView, DragItemContext itemContext, ItemUiContext itemUiContext, ItemController itemController)
@@ -1052,7 +995,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator), nameof(ItemManipulator.QuickFindAppropriatePlace));
+            return AccessTools.DeclaredMethod(typeof(ItemManipulator), nameof(ItemManipulator.QuickFindAppropriatePlace));
         }
 
         [PatchPrefix]
@@ -1076,27 +1019,11 @@ public static class MultiSelectPatches
         }
     }
 
-    public class GridViewPickTargetPatch : ModulePatch
-    {
-        public static Item FallbackResult = null;
-
-        protected override MethodBase GetTargetMethod()
-        {
-            return AccessTools.Method(typeof(GridView), nameof(GridView.GetTargetItem));
-        }
-
-        [PatchPostfix]
-        public static void Postfix(ref Item __result)
-        {
-            __result ??= FallbackResult;
-        }
-    }
-
     public class GridViewDisableHighlightPatch : ModulePatch
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GridView), nameof(GridView.DisableHighlight));
+            return AccessTools.DeclaredMethod(typeof(GridView), nameof(GridView.DisableHighlight));
         }
 
         [PatchPostfix]
@@ -1111,15 +1038,15 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(GridView), nameof(GridView.HighlightItemViewPosition));
+            return AccessTools.DeclaredMethod(typeof(GridView), nameof(GridView.HighlightItemViewPosition));
         }
 
         [PatchPrefix]
-        public static void Prefix(ItemUiContext ____itemUiContext)
+        public static void Prefix(GridView __instance)
         {
-            if (____itemUiContext.Tooltip.isActiveAndEnabled)
+            if (__instance._itemUiContext.Tooltip.isActiveAndEnabled)
             {
-                ____itemUiContext.Tooltip.Close();
+                __instance._itemUiContext.Tooltip.Close();
             }
         }
     }
@@ -1128,11 +1055,11 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(SlotView), nameof(SlotView.CanAccept));
+            return AccessTools.DeclaredMethod(typeof(SlotView), nameof(SlotView.CanAccept));
         }
 
         [PatchPrefix]
-        public static bool Prefix(SlotView __instance, ItemContext targetItemContext, ref OperationResult operation, ref bool __result, ItemController ___ItemController)
+        public static bool Prefix(SlotView __instance, ItemContext targetItemContext, ref OperationResult operation, ref bool __result)
         {
             if (InPatch || !MultiSelect.Active)
             {
@@ -1144,14 +1071,15 @@ public static class MultiSelectPatches
             if (targetItemContext != null && !targetItemContext.ModificationAvailable ||
                 __instance.ParentItemContext != null && !__instance.ParentItemContext.ModificationAvailable)
             {
-                operation = new Grid.ModificationUnavailable(__instance.Slot);
+                operation = new OperationResult(new Grid.ModificationUnavailable(__instance.Slot));
+                __result = false;
                 return false;
             }
 
             Stack<OperationResult> operations = new();
             foreach (DragItemContext itemContext in MultiSelect.SortedItemContexts())
             {
-                __result = itemContext.CanAccept(__instance.Slot, ___ItemController, out operation, false /* simulate */);
+                __result = itemContext.CanAccept(__instance.Slot, __instance.ItemController, out operation, false /* simulate */);
                 if (operation.Succeeded)
                 {
                     operations.Push(operation);
@@ -1182,11 +1110,11 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(SlotView), nameof(SlotView.AcceptItem));
+            return AccessTools.DeclaredMethod(typeof(SlotView), nameof(SlotView.AcceptItem));
         }
 
         [PatchPrefix]
-        public static bool Prefix(SlotView __instance, ItemContext targetItemContext, ref Task __result)
+        public static bool Prefix(SlotView __instance, ItemContext targetItemContext, ref Il2CppSystem.Threading.Tasks.Task __result)
         {
             if (InPatch || !MultiSelect.Active)
             {
@@ -1199,7 +1127,7 @@ public static class MultiSelectPatches
             var slotViewName = __instance.transform.name;
             var parentTransform = __instance.transform.parent;
             var serializer = MultiSelect.CreateTaskSerializer(__instance is ModSlotView ? parentTransform.gameObject : __instance.gameObject);
-            __result = serializer.Initialize(
+            Task task = serializer.Initialize(
                 MultiSelect.SortedItemContexts(),
                 async selectedItemContext =>
                 {
@@ -1227,7 +1155,7 @@ public static class MultiSelectPatches
                     if (!Plugin.InRaid() || selectedItemContext.Item is not Ammo)
                     {
                         using var watcher = NetworkTransactionWatcher.WatchNext();
-                        await slotView.AcceptItem(selectedItemContext, targetItemContext);
+                        await slotView.AcceptItem(selectedItemContext, targetItemContext).AsManaged();
 
                         // I have no way of knowing that AcceptItem succeeded -it doesn't wait
                         // To allow partial success, there will be failures
@@ -1241,7 +1169,7 @@ public static class MultiSelectPatches
                     }
 
                     // InRaid and dealing with bullets
-                    await slotView.AcceptItem(selectedItemContext, targetItemContext); // Will return immediately
+                    await slotView.AcceptItem(selectedItemContext, targetItemContext).AsManaged(); // Will return immediately
                     if (targetItemContext?.Item is Magazine)
                     {
                         await (LoadMagazinePatch.CurrentTask ?? Task.CompletedTask);
@@ -1262,9 +1190,20 @@ public static class MultiSelectPatches
                     }
                 });
 
-            __result.ContinueWith(_ => { InPatch = false; });
-
+            __result = Finish(task).ToIl2Cpp();
             return false;
+        }
+
+        private static async Task Finish(Task task)
+        {
+            try
+            {
+                await task;
+            }
+            finally
+            {
+                InPatch = false;
+            }
         }
     }
 
@@ -1278,11 +1217,12 @@ public static class MultiSelectPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(Task<IResult> __result)
+        public static void Postfix(Il2CppSystem.Threading.Tasks.Task<IResult> __result)
         {
-            CurrentTask = __result;
+            CurrentTask = MultiSelect.Active ? __result?.AsManaged() : null;
         }
     }
+
     public class LoadWeaponWithAmmoPatch : ModulePatch
     {
         public static Task<IResult> CurrentTask;
@@ -1293,9 +1233,9 @@ public static class MultiSelectPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(Task<IResult> __result)
+        public static void Postfix(Il2CppSystem.Threading.Tasks.Task<IResult> __result)
         {
-            CurrentTask = __result;
+            CurrentTask = MultiSelect.Active ? __result?.AsManaged() : null;
         }
     }
 
@@ -1323,7 +1263,10 @@ public static class MultiSelectPatches
                 }
             }
 
-            ammoPack = new AmmoPack(ammo);
+            if (ammo.Count > 0)
+            {
+                ammoPack = new AmmoPack(ammo.ToIl2CppList());
+            }
         }
     }
 
@@ -1337,9 +1280,9 @@ public static class MultiSelectPatches
         }
 
         [PatchPostfix]
-        public static void Postfix(Task<IResult> __result)
+        public static void Postfix(Il2CppSystem.Threading.Tasks.Task<IResult> __result)
         {
-            CurrentTask = __result;
+            CurrentTask = MultiSelect.Active ? __result?.AsManaged() : null;
         }
     }
 
@@ -1347,18 +1290,18 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(TradingTableGridView), nameof(TradingTableGridView.CanAccept));
+            return AccessTools.DeclaredMethod(typeof(TradingTableGridView), nameof(TradingTableGridView.CanAccept));
         }
 
         [PatchPrefix]
-        public static bool Prefix(TradingTableGridView __instance, DragItemContext itemContext, ref OperationResult operation, ref bool __result, Assortment ____traderAssortment)
+        public static bool Prefix(TradingTableGridView __instance, DragItemContext itemContext, ref OperationResult operation, ref bool __result)
         {
             if (!MultiSelect.Active)
             {
                 return true;
             }
 
-            operation = default;
+            operation = new OperationResult();
             __result = false;
 
             HidePreviews();
@@ -1373,7 +1316,7 @@ public static class MultiSelectPatches
             Stack<OperationResult> operations = new();
             foreach (DragItemContext selectedItemContext in MultiSelect.SortedItemContexts(itemContext))
             {
-                if (____traderAssortment.CanPrepareItemToSell(selectedItemContext.Item))
+                if (__instance._traderAssortment.CanPrepareItemToSell(selectedItemContext.Item))
                 {
                     FindOrigin = GetTargetGridAddress(itemContext, selectedItemContext, hoveredAddress);
                     FindVerticalFirst = selectedItemContext.ItemRotation == ItemRotation.Vertical;
@@ -1382,12 +1325,12 @@ public static class MultiSelectPatches
                         ItemManipulator.Move(
                             selectedItemContext.Item,
                             new Grid.ProtectedGridItemAddress(__instance.Grid, __instance.CalculateItemLocation(selectedItemContext)),
-                            ____traderAssortment.TraderController,
+                            __instance._traderAssortment.TraderController,
                             false) :
                         ItemManipulator.QuickFindAppropriatePlace(
                             selectedItemContext.Item,
-                            ____traderAssortment.TraderController,
-                            [__instance.Grid.ParentItem as CompoundItem],
+                            __instance._traderAssortment.TraderController,
+                            (__instance.Grid.ParentItem as CompoundItem).AsIl2CppEnumerable(),
                             ItemManipulator.EMoveItemOrder.Apply,
                             false);
 
@@ -1408,7 +1351,7 @@ public static class MultiSelectPatches
                 }
                 else
                 {
-                    operation = default;
+                    operation = new OperationResult();
                     __result = false;
                     break;
                 }
@@ -1438,11 +1381,11 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(TradingTableGridView), nameof(TradingTableGridView.AcceptItem));
+            return AccessTools.DeclaredMethod(typeof(TradingTableGridView), nameof(TradingTableGridView.AcceptItem));
         }
 
         [PatchPrefix]
-        public static bool Prefix(TradingTableGridView __instance, DragItemContext itemContext, ref Task __result, Assortment ____traderAssortment)
+        public static bool Prefix(TradingTableGridView __instance, DragItemContext itemContext, ref Il2CppSystem.Threading.Tasks.Task __result)
         {
             if (!MultiSelect.Active)
             {
@@ -1453,7 +1396,7 @@ public static class MultiSelectPatches
             GridItemAddress hoveredAddress = new Grid.ProtectedGridItemAddress(__instance.Grid, hoveredLocation);
 
             itemContext.DragCancelled();
-            ____traderAssortment.PrepareToSell(itemContext.Item, hoveredLocation);
+            __instance._traderAssortment.PrepareToSell(itemContext.Item, hoveredLocation);
             itemContext.CloseDependentWindows();
 
             DisableMerge = true;
@@ -1466,8 +1409,8 @@ public static class MultiSelectPatches
 
                 OperationResult operation = ItemManipulator.QuickFindAppropriatePlace(
                     selectedItemContext.Item,
-                    ____traderAssortment.TraderController,
-                    [__instance.Grid.ParentItem],
+                    __instance._traderAssortment.TraderController,
+                    (__instance.Grid.ParentItem as CompoundItem).AsIl2CppEnumerable(),
                     ItemManipulator.EMoveItemOrder.Apply,
                     true);
 
@@ -1478,14 +1421,14 @@ public static class MultiSelectPatches
                     break;
                 }
 
-                ____traderAssortment.PrepareToSell(selectedItemContext.Item, gridAddress.LocationInGrid);
+                __instance._traderAssortment.PrepareToSell(selectedItemContext.Item, gridAddress.LocationInGrid);
             }
 
             DisableMerge = false;
             FindOrigin = null;
 
             MultiSelect.Clear(); // explicitly clear since the items are no longer selectable
-            __result = Task.CompletedTask;
+            __result = Il2CppSystem.Threading.Tasks.Task.CompletedTask;
             return false;
         }
     }
@@ -1496,20 +1439,20 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(TradingTableGridView), nameof(TradingTableGridView.GetHighlightColor));
+            return AccessTools.DeclaredMethod(typeof(TradingTableGridView), nameof(TradingTableGridView.GetHighlightColor));
         }
 
         [PatchPrefix]
-        public static bool Prefix(TradingTableGridView __instance, ItemContext targetItemContext, ref Color __result, Assortment ____traderAssortment)
+        public static bool Prefix(TradingTableGridView __instance, ItemContext targetItemContext, ref Color __result)
         {
             if (!MultiSelect.Active || targetItemContext != null)
             {
                 return true;
             }
 
-            __result = MultiSelect.ItemContexts.All(ic => ____traderAssortment.CanPrepareItemToSell(ic.Item))
-                ? R.GridView.ValidMoveColor
-                : R.GridView.InvalidOperationColor;
+            __result = MultiSelect.ItemContexts.All(ic => __instance._traderAssortment.CanPrepareItemToSell(ic.Item))
+                ? GridView.ValidMoveColor
+                : GridView.InvalidOperationColor;
 
             return false;
         }
@@ -1519,7 +1462,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemController), nameof(ItemController.ExecutePossibleAction), [typeof(ItemContext), typeof(Item), typeof(bool), typeof(bool)]);
+            return AccessTools.DeclaredMethod(typeof(ItemController), nameof(ItemController.ExecutePossibleAction), [typeof(ItemContext), typeof(Item), typeof(bool), typeof(bool)]);
         }
 
         [PatchPrefix]
@@ -1536,7 +1479,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(
+            return AccessTools.DeclaredMethod(
                 typeof(ItemController),
                 nameof(ItemController.ExecutePossibleAction), [typeof(ItemContext), typeof(ItemAddress), typeof(bool), typeof(bool)]);
         }
@@ -1556,32 +1499,27 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(ItemManipulator.CG_QuickFindAppropriatePlace), nameof(ItemManipulator.CG_QuickFindAppropriatePlace.method_1));
+            return Il2CppMethods.ByNativeName(typeof(ItemManipulator.__c__DisplayClass27_0), "<QuickFindAppropriatePlace>g__CheckContainers|1");
         }
 
         [PatchPrefix]
-        public static void Prefix(ref IEnumerable<IContainer> containersToPut)
+        public static void Prefix(ref Il2CppSystem.Collections.Generic.IEnumerable<IContainer> containersToPut)
         {
             if (!MultiSelect.Active || FindOrigin == null)
             {
                 return;
             }
 
-            if (!containersToPut.Any(g => g == FindOrigin.Grid))
+            List<IContainer> list = [.. containersToPut];
+            int index = list.FindIndex(container => container.Same(FindOrigin.Grid));
+            if (index < 0)
             {
                 return;
             }
 
             AllowFindSameSpotPatch.DisableItemAddressEquals = true;
 
-            var list = containersToPut.ToList();
-            while (list[0] != FindOrigin.Grid)
-            {
-                list.Add(list[0]);
-                list.RemoveAt(0);
-            }
-
-            containersToPut = list;
+            containersToPut = list.Skip(index).Concat(list.Take(index)).ToIl2CppList();
         }
 
         [PatchPostfix]
@@ -1591,7 +1529,7 @@ public static class MultiSelectPatches
         }
     }
 
-    // This is an insane way of doing this, but inside of the above method, I want ItemAddress.Equals to always return false, to allow
+    // This is an insane way of doing this, but inside of the above method, I want GridItemAddress.Equals to always return false, to allow
     // same place moves. 
     public class AllowFindSameSpotPatch : ModulePatch
     {
@@ -1599,7 +1537,7 @@ public static class MultiSelectPatches
 
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.DeclaredMethod(typeof(ItemAddress), nameof(ItemAddress.Equals));
+            return AccessTools.DeclaredMethod(typeof(GridItemAddress), nameof(GridItemAddress.Equals), [typeof(Il2CppSystem.Object)]);
         }
 
         [PatchPrefix]
@@ -1621,7 +1559,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(Grid), nameof(Grid.GetFreeLocation));
+            return AccessTools.DeclaredMethod(typeof(Grid), nameof(Grid.GetFreeLocation));
         }
 
         [PatchPrefix]
@@ -1632,8 +1570,8 @@ public static class MultiSelectPatches
             ItemRotation rotation,
             int firstDimensionSize,
             int secondDimensionSize,
-            List<int> firstDimensionSpaces, // For each cell (left to right, top to bottom), how many spaces are open in that dimension (including that cell)
-            List<int> secondDimensionSpaces, // For each cell (left to right, top to bottom), how many spaces are open in that dimension
+            Il2CppSystem.Collections.Generic.List<int> firstDimensionSpaces, // For each cell (left to right, top to bottom), how many spaces are open in that dimension (including that cell)
+            Il2CppSystem.Collections.Generic.List<int> secondDimensionSpaces, // For each cell (left to right, top to bottom), how many spaces are open in that dimension
             bool invertDimensions,
             ref LocationInGrid __result)
         {
@@ -1702,7 +1640,7 @@ public static class MultiSelectPatches
     {
         protected override MethodBase GetTargetMethod()
         {
-            return AccessTools.Method(typeof(Grid), nameof(Grid.FindFreeSpaceInGrid));
+            return AccessTools.DeclaredMethod(typeof(Grid), nameof(Grid.FindFreeSpaceInGrid));
         }
 
         [PatchPrefix]
@@ -1764,7 +1702,7 @@ public static class MultiSelectPatches
         var itemIcon = ItemViewFactory.LoadItemIcon(itemContext.Item);
         preview.sprite = itemIcon.Sprite;
         preview.SetNativeSize();
-        preview.color = gridView.R().ItemController.Examined(itemContext.Item) ? Color.white : new Color(0f, 0f, 0f, 0.85f);
+        preview.color = gridView._itemController.Examined(itemContext.Item) ? Color.white : new Color(0f, 0f, 0f, 0.85f);
 
         Quaternion quaternion = (gridAddress.LocationInGrid.r == ItemRotation.Horizontal) ? ItemViewFactory.HorizontalRotation : ItemViewFactory.VerticalRotation;
         preview.transform.rotation = quaternion;

@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using EFT.InventoryLogic;
 using EFT.UI;
@@ -8,7 +9,7 @@ using UnityEngine.UI;
 
 namespace UIFixes;
 
-public class QuickMovePreview : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
+public class QuickMovePreview(IntPtr pointer) : MonoBehaviour(pointer), IPointerEnterHandler, IPointerExitHandler
 {
     private GameObject _targetBorder;
 
@@ -59,6 +60,8 @@ public class QuickMovePreview : MonoBehaviour, IPointerEnterHandler, IPointerExi
         _itemController = null;
         _itemUiContext = null;
     }
+
+    public void OnDestroy() => this.LetGo();
 
     public void Update()
     {
@@ -159,7 +162,7 @@ public class QuickMovePreview : MonoBehaviour, IPointerEnterHandler, IPointerExi
             return;
         }
 
-        var equipment = _itemUiContext.R().InventoryEquipment;
+        var equipment = _itemUiContext._equipment;
         if (equipment.IsItemEquipped(_itemContext.Item))
         {
             return;

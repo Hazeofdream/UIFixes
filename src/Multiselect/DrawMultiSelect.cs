@@ -5,6 +5,7 @@ using Comfort.Common;
 using EFT.UI;
 using EFT.UI.Chat;
 using EFT.UI.DragAndDrop;
+using Il2CppInterop.Runtime;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -12,7 +13,7 @@ using UnityEngine.UI;
 
 namespace UIFixes;
 
-public class DrawMultiSelect : MonoBehaviour
+public class DrawMultiSelect(IntPtr pointer) : MonoBehaviour(pointer)
 {
     private Texture2D _selectTexture;
 
@@ -27,11 +28,11 @@ public class DrawMultiSelect : MonoBehaviour
 
     private static readonly Vector2 Deadzone = new(5f, 5f);
 
-    private readonly List<Type> _blockedTypes = [];
+    private readonly List<Il2CppSystem.Type> _blockedTypes = [];
 
     public void Block<T>()
     {
-        _blockedTypes.Add(typeof(T));
+        _blockedTypes.Add(Il2CppType.Of<T>());
     }
 
     public void Start()
@@ -59,11 +60,18 @@ public class DrawMultiSelect : MonoBehaviour
         MultiSelect.Clear();
     }
 
+    public void OnDestroy() => this.LetGo();
+
     public void Update()
     {
         if (!MultiSelect.Enabled)
         {
             return;
+        }
+
+        if (Settings.SelectAllOfTypeKeyBind.Value.IsDown())
+        {
+            SelectAllOfType();
         }
 
         if (Settings.SelectionBoxKey.Value.IsDownIgnoreOthers())
@@ -180,6 +188,39 @@ public class DrawMultiSelect : MonoBehaviour
         }
     }
 
+    private void SelectAllOfType()
+    {
+        ItemUiContext itemUiContext = ItemUiContext.Instance;
+        if (itemUiContext.CurrentItemContext == null || itemUiContext._dragItemContext != null)
+        {
+            return;
+        }
+
+        GridItemView itemView = GetMouseTarget()?.GetComponentInParent<GridItemView>();
+        if (itemView == null || itemView.Item == null || !itemView.IsSearched || itemUiContext.CurrentItemContext != itemView.ItemContext)
+        {
+            return;
+        }
+
+        // Some places have a GridsView, some have one grid
+        IEnumerable<GridView> grids = null;
+        var gridsView = itemView.GetComponentInParent<ContainedGridsView>();
+        if (gridsView != null)
+        {
+            grids = gridsView.GridViews;
+        }
+        else
+        {
+            var grid = itemView.GetComponentInParent<GridView>();
+            if (grid != null)
+            {
+                grids = [grid];
+            }
+        }
+
+        MultiSelect.SelectAll(itemView.Item.TemplateId, grids);
+    }
+
     private bool MouseIsOverItem()
     {
         // checking ItemUiContext is a quick and easy way to know the mouse is over an item
@@ -193,11 +234,11 @@ public class DrawMultiSelect : MonoBehaviour
             position = Input.mousePosition
         };
 
-        List<RaycastResult> results = [];
+        Il2CppSystem.Collections.Generic.List<RaycastResult> results = new();
         _preloaderRaycaster.Raycast(eventData, results); // preload objects are on top, so check that first
         _localRaycaster.Raycast(eventData, results);
 
-        return results.FirstOrDefault().gameObject;
+        return results.FirstOrDefault()?.gameObject;
     }
 
     private bool IsClickable(GameObject mouseTarget)
@@ -257,7 +298,7 @@ public class DrawMultiSelect : MonoBehaviour
             return false;
         }
 
-        foreach (Type type in _blockedTypes)
+        foreach (Il2CppSystem.Type type in _blockedTypes)
         {
             if (mouseTarget.GetComponentInParent(type) != null)
             {
@@ -276,12 +317,12 @@ public class DrawMultiSelect : MonoBehaviour
         float widthMargin = 0.1f * (itemRect.xMax - itemRect.xMin);
         float heightMargin = 0.1f * (itemRect.yMax - itemRect.yMin);
 
-        List<RaycastResult> raycastResults = [];
+        Il2CppSystem.Collections.Generic.List<RaycastResult> raycastResults = new();
 
         // Lower left
         eventData.position = new Vector2(itemRect.xMin + widthMargin, itemRect.yMin + heightMargin);
         raycaster.Raycast(eventData, raycastResults);
-        if (raycastResults.Any() && !raycastResults[0].gameObject.transform.IsDescendantOf(itemTransform))
+        if (raycastResults.Count > 0 && !raycastResults[0].gameObject.transform.IsDescendantOf(itemTransform))
         {
             return false;
         }
@@ -290,7 +331,7 @@ public class DrawMultiSelect : MonoBehaviour
         raycastResults.Clear();
         eventData.position = new Vector2(itemRect.xMin + widthMargin, itemRect.yMax - heightMargin);
         raycaster.Raycast(eventData, raycastResults);
-        if (raycastResults.Any() && !raycastResults[0].gameObject.transform.IsDescendantOf(itemTransform))
+        if (raycastResults.Count > 0 && !raycastResults[0].gameObject.transform.IsDescendantOf(itemTransform))
         {
             return false;
         }
@@ -299,7 +340,7 @@ public class DrawMultiSelect : MonoBehaviour
         raycastResults.Clear();
         eventData.position = new Vector2(itemRect.xMax - widthMargin, itemRect.yMax - heightMargin);
         raycaster.Raycast(eventData, raycastResults);
-        if (raycastResults.Any() && !raycastResults[0].gameObject.transform.IsDescendantOf(itemTransform))
+        if (raycastResults.Count > 0 && !raycastResults[0].gameObject.transform.IsDescendantOf(itemTransform))
         {
             return false;
         }
@@ -308,7 +349,7 @@ public class DrawMultiSelect : MonoBehaviour
         raycastResults.Clear();
         eventData.position = new Vector2(itemRect.xMax - widthMargin, itemRect.yMin + heightMargin);
         raycaster.Raycast(eventData, raycastResults);
-        return !raycastResults.Any() || raycastResults[0].gameObject.transform.IsDescendantOf(itemTransform);
+        return raycastResults.Count == 0 || raycastResults[0].gameObject.transform.IsDescendantOf(itemTransform);
     }
 }
 
