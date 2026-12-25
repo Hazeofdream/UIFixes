@@ -12,7 +12,6 @@ using UnityEngine.EventSystems;
 namespace UIFixes;
 
 [BepInPlugin("com.tyfon.uifixes", PluginInfo.PLUGIN_NAME, PluginInfo.PLUGIN_VERSION)]
-[BepInDependency("com.sptushonka.core")] // Continues async methods on the main thread
 [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("xyz.pit.fireteam", BepInDependency.DependencyFlags.SoftDependency)]
 [BepInDependency("com.lacyway.mc", BepInDependency.DependencyFlags.SoftDependency)]

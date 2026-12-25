@@ -134,6 +134,18 @@ public static class SwapPatches
             }
         }
 
+        // Worn containers that are full or not searched yet swap with whatever else fits their slot
+        if ((error is NoFreeSpaceError or UnknownAddressError) && targetItem.Parent.Container is Slot { ParentItem: InventoryEquipment } slot && slot.CheckCompatibility(itemContext.Item))
+        {
+            return true;
+        }
+
+        // Items with slots but no grids. The wrong magazine for a weapon gets the same error, that isn't a swap
+        if (error is Slot.ItemFiltersWontAllowError && targetItem is CompoundItem { Grids.Length: 0 })
+        {
+            return targetItem is not Weapon || itemContext.Item is not Magazine;
+        }
+
         return error is NoPossibleActionsError or CannotApplyItemError or null;
     }
 
